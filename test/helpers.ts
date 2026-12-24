@@ -123,6 +123,21 @@ export class FakeEstimator implements Estimator {
   }
 
   /** Script the answers to adjustments. Unscripted ones return the recipe unchanged. */
+  routings: Parameters<Estimator["routeAfterRecipe"]>[0][] = [];
+  private routes: (Awaited<ReturnType<Estimator["routeAfterRecipe"]>> | Error)[] = [];
+
+  /** Script what a plain message after a recipe is taken to be. Unscripted, it is a meal. */
+  willRoute(...results: (Awaited<ReturnType<Estimator["routeAfterRecipe"]>> | Error)[]) {
+    this.routes.push(...results);
+  }
+
+  async routeAfterRecipe(input: Parameters<Estimator["routeAfterRecipe"]>[0]) {
+    this.routings.push(input);
+    const result = this.routes.shift() ?? "meal";
+    if (result instanceof Error) throw result;
+    return result;
+  }
+
   willAdjust(...results: (Recipe | Error)[]) {
     this.adjustments.push(...results);
   }

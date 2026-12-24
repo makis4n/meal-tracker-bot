@@ -25,6 +25,7 @@ import {
   type MealAim,
   type PortionAim,
   type Recipe,
+  type AfterRecipeKind,
 } from "./recipe";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "./telegram";
 import { addDays, formatClock, localDate, localMinutes, parseClock } from "./time";
@@ -46,7 +47,7 @@ export interface Deps {
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 const NOT_A_MEAL = "I couldn't find a meal in that. Send a photo, or describe what you ate.";
 const NOT_A_MEAL_AFTER_RECIPE =
-  "I couldn't find a meal in that. To change the recipe, reply to it with what you want different.";
+  "I couldn't find a meal or a change to the recipe in that. Say what to change, or describe what you ate.";
 const COMMAND_IN_CAPTION =
   "Commands don't work as a photo caption. Send the command as a text message, or send the photo with a normal caption.";
 const ESTIMATE_FAILED =
@@ -151,10 +152,12 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
         recipeAge >= 0 &&
         recipeAge <= FOLLOW_UP_WINDOW_SECONDS &&
         (!recent || recipe.created_at >= recent.logged_at);
-      if (recent && age >= 0 && age <= FOLLOW_UP_WINDOW_SECONDS && !afterRecipe) {
+      if (recipe && afterRecipe) {
+        await routeAfterRecipe(recipe, message.text, message, deps);
+      } else if (recent && age >= 0 && age <= FOLLOW_UP_WINDOW_SECONDS) {
         await logFollowUp(recent, message.text, message, deps);
       } else {
-        await logText(message.text, message, deps, afterRecipe);
+        await logText(message.text, message, deps);
       }
       return;
     }
@@ -527,14 +530,46 @@ async function makeRecipe(request: string, message: TelegramMessage, deps: Deps)
   );
 }
 
+/**
+ * Handle text sent right after a recipe without replying to it. People type "no egg" as a
+ * plain message, and treating that as a meal to log is never what they meant, so the model
+ * decides whether it changes the recipe or describes something eaten.
+ */
+async function routeAfterRecipe(
+  row: store.RecipeRow,
+  text: string,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  const startedAt = clock(deps);
+  await showTyping(message, deps);
+  let kind: AfterRecipeKind;
+  try {
+    kind = await deps.estimator.routeAfterRecipe({
+      text,
+      title: row.title,
+      ingredients: (storedRecipe(row)?.recipe.ingredients ?? []).map((item) => item.name),
+    });
+  } catch (error) {
+    // Unknown, so take the path that cannot alter anything: a meal estimate says so itself
+    // when the text is not a meal.
+    console.error("Routing after a recipe failed", error);
+    kind = "meal";
+  }
+  if (kind === "recipe_change") await changeRecipe(row, text, message, deps, startedAt);
+  else if (kind === "meal") await logText(text, message, deps, true);
+  else await reply(message, NOT_A_MEAL_AFTER_RECIPE, deps);
+}
+
 /** Reply with a changed version of a recipe, kept alongside the one it was made from. */
 async function changeRecipe(
   row: store.RecipeRow,
   change: string,
   message: TelegramMessage,
   deps: Deps,
+  // Passed when work was already done for this message, so the adjustment time limit counts it.
+  startedAt = clock(deps),
 ): Promise<void> {
-  const startedAt = clock(deps);
   const previous = storedRecipe(row);
   if (!previous) {
     await reply(message, TOO_OLD_TO_CHANGE, deps);

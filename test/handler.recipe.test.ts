@@ -365,7 +365,8 @@ describe("saving a recipe portion", () => {
 });
 
 describe("messages around a recipe", () => {
-  const CHANGE = "To change the recipe, reply to it with what you want different.";
+  const NEITHER =
+    "I couldn't find a meal or a change to the recipe in that. Say what to change, or describe what you ate.";
 
   /** A lunch at 11:50 Stockholm time, then a recipe at noon. */
   async function lunchThenRecipe() {
@@ -383,8 +384,79 @@ describe("messages around a recipe", () => {
     await bot.send({ text: "make it 6 portions" });
 
     expect(bot.estimator.interpretations).toEqual([]);
-    expect(bot.telegram.lastText).toBe(`I couldn't find a meal in that. ${CHANGE}`);
+    expect(bot.telegram.lastText).toBe(NEITHER);
     expect(await meals()).toMatchObject([{ description: "Lunch" }]);
+  });
+
+  it("changes the recipe when a plain message after it asks for a change", async () => {
+    const bot = await lunchThenRecipe();
+    bot.estimator.willRoute("recipe_change");
+    bot.estimator.willRevise({ ...friedRice, title: "Fried rice without egg" });
+
+    await bot.send({ text: "no egg" });
+
+    expect(bot.estimator.routings).toEqual([
+      {
+        text: "no egg",
+        title: friedRice.title,
+        ingredients: friedRice.ingredients.map((item) => item.name),
+      },
+    ]);
+    expect(bot.estimator.recipeRevisions).toMatchObject([
+      { request: "fried rice", change: "no egg", recipe: { title: friedRice.title } },
+    ]);
+    expect(bot.telegram.lastText.split("\n")[0]).toBe("Updated: Fried rice without egg");
+    // Only the lunch photo was ever estimated, and it is still the only meal.
+    expect(bot.estimator.estimates).toHaveLength(1);
+    expect(await meals()).toMatchObject([{ description: "Lunch" }]);
+    expect(await rows("SELECT title FROM recipes ORDER BY id")).toEqual([
+      { title: friedRice.title },
+      { title: "Fried rice without egg" },
+    ]);
+  });
+
+  it("says so when a plain message after a recipe is neither a change nor a meal", async () => {
+    const bot = await lunchThenRecipe();
+    bot.estimator.willRoute("other");
+
+    await bot.send({ text: "thanks" });
+
+    expect(bot.telegram.lastText).toBe(NEITHER);
+    expect(bot.estimator.estimates).toHaveLength(1);
+    expect(bot.estimator.recipeRevisions).toEqual([]);
+    expect(await meals()).toMatchObject([{ description: "Lunch" }]);
+  });
+
+  it("falls back to a meal estimate, changing nothing, when it cannot tell", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const bot = await lunchThenRecipe();
+    bot.estimator.willRoute(new Error("model unavailable"));
+    bot.estimator.willReturn(notAMeal);
+
+    await bot.send({ text: "no egg" });
+
+    expect(bot.telegram.lastText).toBe(NEITHER);
+    expect(bot.estimator.recipeRevisions).toEqual([]);
+    expect(await rows("SELECT COUNT(*) AS n FROM recipes")).toEqual([{ n: 1 }]);
+  });
+
+  it("logs a saved meal sent by name after a recipe without asking what it is", async () => {
+    const bot = await lunchThenRecipe();
+    await bot.send({ text: "/save lunchbox" });
+
+    await bot.send({ text: "lunchbox" });
+
+    expect(bot.estimator.routings).toEqual([]);
+    expect((await meals()).at(-1)).toMatchObject({ user_text: "lunchbox" });
+  });
+
+  it("does not ask what a message is about when no recipe was made", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(estimateOf("Banana", 105, 1.3));
+
+    await bot.send({ text: "a banana" });
+
+    expect(bot.estimator.routings).toEqual([]);
   });
 
   it("still logs a meal described after a recipe, as a new meal", async () => {
@@ -403,6 +475,8 @@ describe("messages around a recipe", () => {
 
     await bot.send({ text: "it was a big one", date: at("2026-12-21T11:06:00Z") });
 
+    expect(bot.estimator.routings).toEqual([]);
+
     expect(bot.estimator.interpretations).toHaveLength(1);
     expect(await meals()).toMatchObject([{ description: "Lunch" }, { description: "Big snack" }]);
   });
@@ -414,6 +488,8 @@ describe("messages around a recipe", () => {
 
     // 12:01: over an hour after the recipe and after both meals, so no follow-up check at all.
     await bot.send({ text: "tea", date: at("2026-12-21T12:01:00Z") });
+
+    expect(bot.estimator.routings).toEqual([]);
 
     expect(bot.estimator.interpretations).toEqual([]);
     expect(await meals()).toHaveLength(3);

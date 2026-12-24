@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createEstimator } from "../src/estimate";
-import { RECIPE_SYSTEM_PROMPT, type Recipe } from "../src/recipe";
+import { AFTER_RECIPE_SYSTEM_PROMPT, RECIPE_SYSTEM_PROMPT, type Recipe } from "../src/recipe";
 import { stubFetch } from "./network";
 
 const recipe: Recipe = {
@@ -108,5 +108,47 @@ describe("recipe adjustment and change requests", () => {
     expect(text).toContain(`Per-portion aim: ${aimText}.`);
     expect(text).toContain(JSON.stringify(recipe));
     expect(text).toContain("The user asks for this change: no salt\n");
+  });
+});
+
+describe("routing a message sent after a recipe", () => {
+  it("asks at low effort what the message is about and returns the answer", async () => {
+    const calls = stubFetch((url) =>
+      url.startsWith("https://api.anthropic.com/v1/messages")
+        ? Response.json({
+            id: "msg_1",
+            type: "message",
+            role: "assistant",
+            model: "test-model",
+            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change" }) }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 1, output_tokens: 1 },
+          })
+        : undefined,
+    );
+    const estimator = createEstimator({ apiKey: "test", model: "test-model", effort: "high" });
+
+    const kind = await estimator.routeAfterRecipe({
+      text: "no egg",
+      title: "Kimchi fried rice",
+      ingredients: ["Rice", "Eggs"],
+    });
+
+    expect(kind).toBe("recipe_change");
+    expect(calls[0]?.body).toMatchObject({
+      system: AFTER_RECIPE_SYSTEM_PROMPT,
+      output_config: { effort: "low" },
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: "The recipe just given: Kimchi fried rice. Its ingredients: Rice, Eggs.\n\nThe user's message: no egg",
+            },
+          ],
+        },
+      ],
+    });
   });
 });

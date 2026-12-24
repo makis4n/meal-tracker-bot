@@ -120,3 +120,14 @@ export function portionRecipe(recipe: Recipe): {
     })),
   };
 }
+
+/** What a message sent right after a recipe, without replying to it, is about. */
+export const AfterRecipeSchema = z.object({
+  kind: z.enum(["recipe_change", "meal", "other"]),
+});
+
+export type AfterRecipeKind = z.infer<typeof AfterRecipeSchema>["kind"];
+
+export const AFTER_RECIPE_SYSTEM_PROMPT = `You route one message in a chat with a meal-tracking bot. The bot has just given the user a recipe, and the user has sent a message without saying what it refers to.
+
+Answer recipe_change if the message asks to alter that recipe: removing, adding or swapping an ingredient, changing an amount, the number of portions, the cooking method or equipment. Short instructions such as "no egg", "less oil" or "make it 6 portions" are recipe changes. Answer meal if the message describes food or drink the user has had and wants logged. Answer other for anything else.`;

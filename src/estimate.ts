@@ -1,7 +1,15 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { RECIPE_SYSTEM_PROMPT, RecipeSchema, type PortionAim, type Recipe } from "./recipe";
+import {
+  RECIPE_SYSTEM_PROMPT,
+  RecipeSchema,
+  type PortionAim,
+  type Recipe,
+  AFTER_RECIPE_SYSTEM_PROMPT,
+  AfterRecipeSchema,
+  type AfterRecipeKind,
+} from "./recipe";
 
 // No totals on purpose: the code sums the items rather than trusting model arithmetic.
 export const MealEstimateSchema = z.object({
@@ -47,6 +55,14 @@ export interface Estimator {
     aim: PortionAim;
   }): Promise<Recipe>;
   /** Apply the change the user asked for to a recipe written for `request`. */
+  /**
+   * Decide what a message sent right after a recipe, without replying to it, is about.
+   */
+  routeAfterRecipe(input: {
+    text: string;
+    title: string;
+    ingredients: string[];
+  }): Promise<AfterRecipeKind>;
   reviseRecipe(input: {
     request: string;
     recipe: Recipe;
@@ -77,6 +93,8 @@ Drinks that contain calories count. If there is no food or drink to log, set is_
 // A recipe is a longer answer than an estimate, so it gets more than the client's timeout.
 const RECIPE_TIMEOUT_MS = 50_000;
 // An adjustment follows a first call while the webhook is still waiting, so it gets less.
+// Routing is a one-word answer, and the recipe change it may lead to still has to run after it.
+const ROUTE_TIMEOUT_MS = 15_000;
 const ADJUST_TIMEOUT_MS = 30_000;
 
 type Effort = NonNullable<Anthropic.Beta.BetaOutputConfig["effort"]>;
@@ -258,6 +276,25 @@ Return the full updated recipe, changing only what the change requires and what 
         },
       ];
       return request(RecipeSchema, content, RECIPE_SYSTEM_PROMPT, RECIPE_TIMEOUT_MS);
+    },
+
+    async routeAfterRecipe({ text, title, ingredients }) {
+      const content: Anthropic.Beta.BetaContentBlockParam[] = [
+        {
+          type: "text",
+          text: `The recipe just given: ${title}. Its ingredients: ${ingredients.join(", ")}.
+
+The user's message: ${text}`,
+        },
+      ];
+      const { kind } = await request(
+        AfterRecipeSchema,
+        content,
+        AFTER_RECIPE_SYSTEM_PROMPT,
+        ROUTE_TIMEOUT_MS,
+        "low",
+      );
+      return kind;
     },
   };
 }
