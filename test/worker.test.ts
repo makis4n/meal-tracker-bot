@@ -180,7 +180,7 @@ describe("scheduled", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("sends one summary a day even though it runs every minute", async () => {
+  it("sends one summary a day however often it runs", async () => {
     await logMeal("2026-12-21");
     const calls = stubSend();
 
@@ -188,6 +188,20 @@ describe("scheduled", () => {
     await run("2026-12-21T20:01:00Z");
     await run("2026-12-21T20:02:00Z");
 
+    expect(calls).toHaveLength(1);
+  });
+
+  it("sends a time between two runs on the next run, a few minutes late", async () => {
+    await logMeal("2026-12-21");
+    await setSummaryTime(env.DB, OWNER, 20 * 60 + 47, null);
+    const calls = stubSend();
+
+    // Runs every 5 minutes: 20:45 is too early, 20:50 is the first run at or after 20:47.
+    await run("2026-12-21T19:45:00Z");
+    expect(calls).toEqual([]);
+    await run("2026-12-21T19:50:00Z");
+    expect(calls).toHaveLength(1);
+    await run("2026-12-21T19:55:00Z");
     expect(calls).toHaveLength(1);
   });
 

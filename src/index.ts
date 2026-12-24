@@ -99,7 +99,7 @@ async function sendDailySummary(env: AppEnv, now: Date): Promise<void> {
     localMinutes(now, env.TIMEZONE) - (settings?.summary_minutes ?? defaultSummaryMinutes(env));
   if (late < 0) return;
 
-  // Marked before sending, so a failing send cannot repeat every minute.
+  // Marked before sending, so a failing send cannot repeat on every run.
   await markSummaryHandled(env.DB, chatId, today);
   if (late > SUMMARY_CATCH_UP_MINUTES) return;
 
@@ -125,7 +125,7 @@ export default {
   },
 
   async scheduled(controller, env) {
-    // Runs every minute, so the summary can be sent at any chosen time.
+    // Runs every 5 minutes. The summary goes out on the first run at or after its time.
     const now = new Date(controller.scheduledTime);
     if (now.getUTCMinutes() === 0) {
       await pruneProcessedUpdates(

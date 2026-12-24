@@ -125,7 +125,7 @@ npm run dev
 Trigger the cron. The summary is only sent within 15 minutes after your summary time, once a day, and only if you have logged a meal today.
 
 ```sh
-curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=*+*+*+*+*"
+curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=*/5+*+*+*+*"
 ```
 
 Run the tests. They use a local D1 and fake Telegram and Claude, and make no network calls.
@@ -161,4 +161,4 @@ Set under `vars` in `wrangler.jsonc`, then deploy.
 | `CLAUDE_MODEL` | `claude-opus-5-6` | Model used for estimates. `claude-sonnet-5-6` costs roughly half |
 | `CLAUDE_EFFORT` | `medium` | `low`, `medium`, `high`, `xhigh` or `max` |
 
-The cron runs every minute and the Worker compares the local time with your chosen summary time, so any time works and it holds across daylight saving changes.
+The cron runs every 5 minutes and the Worker compares the local time with your chosen summary time, so it holds across daylight saving changes. A summary is sent on the first run at or after its time, so a time that is not on a 5-minute mark arrives up to 4 minutes late.

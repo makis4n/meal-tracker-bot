@@ -15,9 +15,10 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Every minute: the code compares the local time with each chat's chosen summary time,
-  // so any time works and it survives daylight saving.
-  "triggers": { "crons": ["* * * * *"] },
+  // Every 5 minutes: the code compares the local time with each chat's chosen summary time,
+  // so it survives daylight saving. A summary is sent on the first run at or after its time,
+  // so one set between runs arrives up to 4 minutes late.
+  "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     "TIMEZONE": "Europe/Stockholm",
     "SUMMARY_HOUR": "22",
