@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { parseCommand } from "../src/commands";
 import { formatEstimateReply, formatTotalsLine, formatWeek } from "../src/format";
-import { addDays, localDate, localHour } from "../src/time";
+import {
+  addDays,
+  formatClock,
+  localDate,
+  localHour,
+  localMinutes,
+  parseClock,
+} from "../src/time";
 import { at } from "./helpers";
 
 const ZONE = "Europe/Stockholm";
@@ -135,5 +142,43 @@ describe("formatWeek", () => {
     const text = formatWeek([{ date: "2026-12-21", totals: { calories: 1800, protein_g: 100 } }]);
 
     expect(text).toContain("Average over 1 day: 1,800 kcal, 100 g");
+  });
+});
+
+describe("localMinutes", () => {
+  it.each([
+    ["winter evening", "2026-12-21T19:30:00Z", 20 * 60 + 30],
+    ["summer evening", "2027-06-21T19:30:00Z", 21 * 60 + 30],
+    ["local midnight", "2026-12-21T23:00:00Z", 0],
+    ["the last minute of the day", "2026-12-21T22:59:59Z", 23 * 60 + 59],
+  ])("gives minutes since Stockholm midnight on a %s", (_label, iso, minutes) => {
+    expect(localMinutes(new Date(iso), "Europe/Stockholm")).toBe(minutes);
+  });
+});
+
+describe("parseClock and formatClock", () => {
+  it.each([
+    ["0", 0],
+    ["7", 420],
+    ["07:05", 425],
+    ["7:05", 425],
+    ["23:59", 1439],
+  ])("parses %s", (text, minutes) => {
+    expect(parseClock(text)).toBe(minutes);
+  });
+
+  it.each(["24", "24:00", "12:60", "12:5", "1230", "", "noon", "12:30pm", " 12:30"])(
+    "rejects %j",
+    (text) => {
+      expect(parseClock(text)).toBeNull();
+    },
+  );
+
+  it.each([
+    [0, "00:00"],
+    [425, "07:05"],
+    [1439, "23:59"],
+  ])("formats %i minutes as %s", (minutes, text) => {
+    expect(formatClock(minutes)).toBe(text);
   });
 });

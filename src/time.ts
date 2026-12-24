@@ -43,3 +43,48 @@ export function addDays(localDate: string, n: number): string {
   date.setUTCDate(date.getUTCDate() + n);
   return date.toISOString().slice(0, 10);
 }
+
+/**
+ * Minutes since local midnight (0-1439) of an instant in a timezone.
+ *
+ * @param date The instant.
+ * @param timeZone IANA timezone name.
+ * @returns The local time of day in minutes.
+ * @throws RangeError if the timezone is unknown.
+ */
+export function localMinutes(date: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((p) => p.type === type)?.value);
+  return part("hour") * 60 + part("minute");
+}
+
+/**
+ * Parse a time of day such as "21", "7:30" or "21:05".
+ *
+ * @param text Text to parse.
+ * @returns Minutes since midnight, or null if the text is not a valid 24-hour time.
+ */
+export function parseClock(text: string): number | null {
+  const match = /^(\d{1,2})(?::(\d{2}))?$/.exec(text);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2] ?? "0");
+  return hours <= 23 && minutes <= 59 ? hours * 60 + minutes : null;
+}
+
+/**
+ * Format minutes since midnight as a 24-hour time.
+ *
+ * @param minutes Minutes since midnight.
+ * @returns For example "07:30".
+ */
+export function formatClock(minutes: number): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}

@@ -1,12 +1,29 @@
-import { getTargets, mealsForDate, pruneProcessedUpdates, totalsForDate } from "./db";
+import {
+  getChatSettings,
+  getTargets,
+  markSummaryHandled,
+  mealsForDate,
+  pruneProcessedUpdates,
+  totalsForDate,
+} from "./db";
 import type { AppEnv } from "./env";
 import { createEstimator } from "./estimate";
 import { formatDaySummary } from "./format";
 import { handleUpdate, type Deps } from "./handler";
 import { createTelegramApi, type TelegramUpdate } from "./telegram";
-import { localDate, localHour } from "./time";
+import { localDate, localMinutes } from "./time";
 
 const UPDATE_RETENTION_SECONDS = 7 * 24 * 60 * 60;
+const FALLBACK_SUMMARY_HOUR = 21;
+// A summary whose minute was missed is still sent this long after its time. Beyond that
+// (a long outage, or the first run after a deploy) the day is skipped, not sent late.
+const SUMMARY_CATCH_UP_MINUTES = 15;
+
+/** Summary time for chats that have not chosen one, in minutes after local midnight. */
+function defaultSummaryMinutes(env: AppEnv): number {
+  const hour = Number(env.SUMMARY_HOUR);
+  return (Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : FALLBACK_SUMMARY_HOUR) * 60;
+}
 
 /** The owner's user id, or null if the secret is missing or not a positive integer. */
 function ownerId(env: AppEnv): number | null {
@@ -53,7 +70,11 @@ async function handleWebhook(
       effort: env.CLAUDE_EFFORT,
     }),
     // 0 matches no Telegram user.
-    config: { allowedUserId: allowedUserId ?? 0, timeZone: env.TIMEZONE },
+    config: {
+      allowedUserId: allowedUserId ?? 0,
+      timeZone: env.TIMEZONE,
+      defaultSummaryMinutes: defaultSummaryMinutes(env),
+    },
   };
 
   const work = handleUpdate(update, deps).catch((error: unknown) => {
@@ -68,9 +89,20 @@ async function handleWebhook(
 
 async function sendDailySummary(env: AppEnv, now: Date): Promise<void> {
   const chatId = ownerId(env); // a private chat id equals the user id
-  if (chatId === null || localHour(now, env.TIMEZONE) !== Number(env.SUMMARY_HOUR)) return;
+  if (chatId === null) return;
 
+  const settings = await getChatSettings(env.DB, chatId);
+  if (settings?.summary_enabled === 0) return;
   const today = localDate(Math.floor(now.getTime() / 1000), env.TIMEZONE);
+  if (settings?.last_summary_date === today) return;
+  const late =
+    localMinutes(now, env.TIMEZONE) - (settings?.summary_minutes ?? defaultSummaryMinutes(env));
+  if (late < 0) return;
+
+  // Marked before sending, so a failing send cannot repeat every minute.
+  await markSummaryHandled(env.DB, chatId, today);
+  if (late > SUMMARY_CATCH_UP_MINUTES) return;
+
   const meals = await mealsForDate(env.DB, chatId, today);
   if (meals.length === 0) return;
 
@@ -93,11 +125,14 @@ export default {
   },
 
   async scheduled(controller, env) {
+    // Runs every minute, so the summary can be sent at any chosen time.
     const now = new Date(controller.scheduledTime);
-    await pruneProcessedUpdates(
-      env.DB,
-      Math.floor(now.getTime() / 1000) - UPDATE_RETENTION_SECONDS,
-    );
+    if (now.getUTCMinutes() === 0) {
+      await pruneProcessedUpdates(
+        env.DB,
+        Math.floor(now.getTime() / 1000) - UPDATE_RETENTION_SECONDS,
+      );
+    }
     await sendDailySummary(env, now);
   },
 } satisfies ExportedHandler<AppEnv>;

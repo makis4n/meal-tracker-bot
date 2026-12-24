@@ -1,6 +1,6 @@
 # meal-tracker-bot
 
-A personal Telegram bot on a Cloudflare Worker for tracking calories and protein. Send a meal photo or a description; Claude estimates it, the estimate is stored in D1, and the bot replies with the day's running total. An evening summary is sent by cron. Only one Telegram user (you) can use it, and photos are never stored.
+A personal Telegram bot on a Cloudflare Worker for tracking calories and protein. Send a meal photo or a description; Claude estimates it, the estimate is stored in D1, and the bot replies with the day's running total. A daily summary is sent at a time you choose. Only one Telegram user (you) can use it, and photos are never stored.
 
 ## Setup
 
@@ -87,6 +87,9 @@ npx wrangler secret put ALLOWED_USER_ID
 | `/undo` | Remove the last logged meal |
 | `/goal` | Show daily targets |
 | `/goal 2200 150` | Set targets: kcal (500-10000) and protein in grams (10-500) |
+| `/summary` | Show when the daily summary is sent |
+| `/summary 20:30` | Set that time (24-hour clock, in `TIMEZONE`). A time that has already passed today starts tomorrow |
+| `/summary off`, `/summary on` | Stop or resume the daily summary |
 | `/id` | Show your Telegram user id |
 | `/help` | List the commands |
 
@@ -110,10 +113,10 @@ Start the Worker.
 npm run dev
 ```
 
-Trigger the cron. The summary is only sent if the local hour equals `SUMMARY_HOUR` and you have logged a meal today.
+Trigger the cron. The summary is only sent within 15 minutes after your summary time, once a day, and only if you have logged a meal today.
 
 ```sh
-curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=0+*+*+*+*"
+curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=*+*+*+*+*"
 ```
 
 Run the tests. They use a local D1 and fake Telegram and Claude, and make no network calls.
@@ -145,8 +148,8 @@ Set under `vars` in `wrangler.jsonc`, then deploy.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TIMEZONE` | `Europe/Stockholm` | IANA timezone that decides where a day starts and ends |
-| `SUMMARY_HOUR` | `21` | Local hour (0-23) of the evening summary |
+| `SUMMARY_HOUR` | `21` | Local hour (0-23) of the daily summary until you choose a time with `/summary` |
 | `CLAUDE_MODEL` | `claude-opus-5-6` | Model used for estimates. `claude-sonnet-5-6` costs roughly half |
 | `CLAUDE_EFFORT` | `medium` | `low`, `medium`, `high`, `xhigh` or `max` |
 
-The cron runs every hour in UTC and the Worker checks the local hour, so the summary time holds across daylight saving changes.
+The cron runs every minute and the Worker compares the local time with your chosen summary time, so any time works and it holds across daylight saving changes.

@@ -116,7 +116,7 @@ export function createBot() {
     db: env.DB,
     telegram,
     estimator,
-    config: { allowedUserId: OWNER, timeZone: "Europe/Stockholm" },
+    config: { allowedUserId: OWNER, timeZone: "Europe/Stockholm", defaultSummaryMinutes: 21 * 60 },
   };
   let nextId = 1;
 

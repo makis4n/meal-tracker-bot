@@ -1,7 +1,7 @@
 import { createExecutionContext, createScheduledController } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import { claimUpdate, insertMeal } from "../src/db";
+import { claimUpdate, insertMeal, setSummaryEnabled, setSummaryTime } from "../src/db";
 import worker from "../src/index";
 import { at, NOTHING_STORED, OWNER, rowCounts, rows, STRANGER } from "./helpers";
 import { stubFetch } from "./network";
@@ -165,6 +165,92 @@ describe("scheduled", () => {
       expect(calls).toEqual([]);
     },
   );
+
+  it("sends at the time the owner chose, not at the default", async () => {
+    await logMeal("2026-12-21");
+    await setSummaryTime(env.DB, OWNER, 19 * 60 + 30, null);
+    const calls = stubSend();
+
+    await run("2026-12-21T18:29:00Z");
+    expect(calls).toEqual([]);
+    await run("2026-12-21T18:30:00Z");
+    expect(calls).toHaveLength(1);
+    // 21:00, the default, no longer applies.
+    await run("2026-12-21T20:00:00Z");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("sends one summary a day even though it runs every minute", async () => {
+    await logMeal("2026-12-21");
+    const calls = stubSend();
+
+    await run("2026-12-21T20:00:00Z");
+    await run("2026-12-21T20:01:00Z");
+    await run("2026-12-21T20:02:00Z");
+
+    expect(calls).toHaveLength(1);
+  });
+
+  it("still sends when the exact minute was missed by a little", async () => {
+    await logMeal("2026-12-21");
+    const calls = stubSend();
+
+    await run("2026-12-21T20:15:00Z");
+
+    expect(calls).toHaveLength(1);
+  });
+
+  it("skips the day when the time was missed by more than the catch-up window", async () => {
+    await logMeal("2026-12-21");
+    const calls = stubSend();
+
+    await run("2026-12-21T20:16:00Z");
+
+    expect(calls).toEqual([]);
+    expect(await rows("SELECT last_summary_date FROM chat_settings")).toEqual([
+      { last_summary_date: "2026-12-21" },
+    ]);
+  });
+
+  it("does not send late when a meal is logged after a summary time that had none", async () => {
+    const calls = stubSend();
+
+    await run("2026-12-21T20:00:00Z");
+    await logMeal("2026-12-21");
+    await run("2026-12-21T20:05:00Z");
+
+    expect(calls).toEqual([]);
+  });
+
+  it("sends nothing while the summary is turned off", async () => {
+    await logMeal("2026-12-21");
+    await setSummaryEnabled(env.DB, OWNER, false);
+    const calls = stubSend();
+
+    await run("2026-12-21T20:00:00Z");
+
+    expect(calls).toEqual([]);
+  });
+
+  it("sends again the next day", async () => {
+    await logMeal("2026-12-21");
+    await logMeal("2026-12-22");
+    const calls = stubSend();
+
+    await run("2026-12-21T20:00:00Z");
+    await run("2026-12-22T20:00:00Z");
+
+    expect(calls).toHaveLength(2);
+  });
+
+  it("prunes processed updates only on the hour", async () => {
+    const now = at("2026-12-21T12:07:00Z");
+    await claimUpdate(env.DB, 1, now - 8 * 24 * 60 * 60);
+
+    await run("2026-12-21T12:07:00Z");
+
+    expect(await rows("SELECT update_id FROM processed_updates")).toEqual([{ update_id: 1 }]);
+  });
 
   it("sends nothing when only an earlier day has meals", async () => {
     await logMeal("2026-12-20");

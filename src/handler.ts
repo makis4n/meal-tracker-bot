@@ -10,13 +10,18 @@ import {
   helpText,
 } from "./format";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "./telegram";
-import { addDays, localDate } from "./time";
+import { addDays, formatClock, localDate, localMinutes, parseClock } from "./time";
 
 export interface Deps {
   db: D1Database;
   telegram: TelegramApi;
   estimator: Estimator;
-  config: { allowedUserId: number; timeZone: string };
+  config: {
+    allowedUserId: number;
+    timeZone: string;
+    /** Summary time, in minutes after local midnight, for a chat that has not chosen one. */
+    defaultSummaryMinutes: number;
+  };
 }
 
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
@@ -31,6 +36,7 @@ const UNREADABLE_FILE = "I can't read that file. Send it as a photo instead.";
 const DOCUMENT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 // A message sent this soon after a meal may be a correction of it, even without a reply.
 const FOLLOW_UP_WINDOW_SECONDS = 60 * 60;
+const SUMMARY_USAGE = "Usage: /summary 20:30 (24-hour clock), /summary off, or /summary on";
 const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
 
 /**
@@ -174,6 +180,47 @@ async function handleCommand(
       await store.setTargets(db, chatId, calories, protein);
       await send(
         `Daily targets set: ${calories.toLocaleString("en-US")} kcal, ${protein} g protein.`,
+      );
+      return;
+    }
+    case "summary": {
+      const settings = await store.getChatSettings(db, chatId);
+      const current = settings?.summary_minutes ?? config.defaultSummaryMinutes;
+      const [arg, ...rest] = command.args.map((value) => value.toLowerCase());
+      if (arg === undefined) {
+        await send(
+          settings?.summary_enabled === 0
+            ? "The daily summary is off. Send /summary on to turn it back on."
+            : `The daily summary is sent at ${formatClock(current)} (${config.timeZone} time), on days with at least one meal.`,
+        );
+        return;
+      }
+      if (rest.length === 0 && (arg === "off" || arg === "on")) {
+        await store.setSummaryEnabled(db, chatId, arg === "on");
+        await send(
+          arg === "on"
+            ? `Daily summary on, at ${formatClock(current)}.`
+            : "Daily summary off.",
+        );
+        return;
+      }
+      const minutes = rest.length === 0 ? parseClock(arg) : null;
+      if (minutes === null) {
+        await send(SUMMARY_USAGE);
+        return;
+      }
+      // One summary a day: if today's time has already been handled, or the new time has
+      // already passed, the new time first applies tomorrow.
+      const nowMinutes = localMinutes(new Date(message.date * 1000), config.timeZone);
+      const sendsToday = settings?.last_summary_date !== today && minutes > nowMinutes;
+      await store.setSummaryTime(
+        db,
+        chatId,
+        minutes,
+        sendsToday ? (settings?.last_summary_date ?? null) : today,
+      );
+      await send(
+        `Daily summary set to ${formatClock(minutes)}${sendsToday ? "" : ", starting tomorrow"}.`,
       );
       return;
     }

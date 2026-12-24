@@ -144,6 +144,10 @@ export function helpText(): string {
     "/undo - remove the last logged meal",
     "/goal - show your daily targets",
     "/goal <kcal> <protein> - set your daily targets",
+    "/summary - show when the daily summary is sent",
+    "/summary 20:30 - set that time (24-hour clock)",
+    "/summary off - stop the daily summary",
+    "/summary on - turn it back on",
     "/id - show your Telegram user ID",
     "/help - show this message",
   ].join("\n");

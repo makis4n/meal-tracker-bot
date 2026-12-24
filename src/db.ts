@@ -33,6 +33,15 @@ export interface Targets {
   protein_g: number | null;
 }
 
+export interface ChatSettings {
+  /** Minutes after local midnight, or null for the default. */
+  summary_minutes: number | null;
+  /** 1 or 0. */
+  summary_enabled: number;
+  /** Local date whose summary time has already been handled, or null. */
+  last_summary_date: string | null;
+}
+
 /**
  * Convert a stored meal back to the estimate shape.
  *
@@ -318,5 +327,84 @@ export async function setTargets(
          protein_g = excluded.protein_g`,
     )
     .bind(chatId, calories, proteinG)
+    .run();
+}
+
+/**
+ * Load a chat's preferences.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The settings, or null if the chat has never changed any.
+ */
+export async function getChatSettings(db: D1Database, chatId: number): Promise<ChatSettings | null> {
+  return db
+    .prepare(
+      "SELECT summary_minutes, summary_enabled, last_summary_date FROM chat_settings WHERE chat_id = ?",
+    )
+    .bind(chatId)
+    .first<ChatSettings>();
+}
+
+/**
+ * Set the time of the daily summary and turn it on.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param minutes Minutes after local midnight.
+ * @param lastSummaryDate Local date to treat as already handled, or null.
+ */
+export async function setSummaryTime(
+  db: D1Database,
+  chatId: number,
+  minutes: number,
+  lastSummaryDate: string | null,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO chat_settings (chat_id, summary_minutes, summary_enabled, last_summary_date)
+       VALUES (?, ?, 1, ?)
+       ON CONFLICT (chat_id) DO UPDATE SET summary_minutes = excluded.summary_minutes,
+         summary_enabled = 1, last_summary_date = excluded.last_summary_date`,
+    )
+    .bind(chatId, minutes, lastSummaryDate)
+    .run();
+}
+
+/**
+ * Turn the daily summary on or off, keeping its time.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param enabled Whether the summary is sent.
+ */
+export async function setSummaryEnabled(
+  db: D1Database,
+  chatId: number,
+  enabled: boolean,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO chat_settings (chat_id, summary_enabled) VALUES (?, ?)
+       ON CONFLICT (chat_id) DO UPDATE SET summary_enabled = excluded.summary_enabled`,
+    )
+    .bind(chatId, enabled ? 1 : 0)
+    .run();
+}
+
+/**
+ * Record that a day's summary time has been handled, so it is not handled again.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param date Local date, YYYY-MM-DD.
+ */
+export async function markSummaryHandled(db: D1Database, chatId: number, date: string): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO chat_settings (chat_id, last_summary_date) VALUES (?, ?)
+       ON CONFLICT (chat_id) DO UPDATE SET last_summary_date = excluded.last_summary_date`,
+    )
+    .bind(chatId, date)
     .run();
 }

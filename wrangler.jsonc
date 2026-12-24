@@ -15,8 +15,9 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Hourly in UTC on purpose: the code checks the local hour, so the summary time survives daylight saving.
-  "triggers": { "crons": ["0 * * * *"] },
+  // Every minute: the code compares the local time with each chat's chosen summary time,
+  // so any time works and it survives daylight saving.
+  "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "TIMEZONE": "Europe/Stockholm",
     "SUMMARY_HOUR": "21",
