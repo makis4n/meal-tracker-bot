@@ -185,27 +185,34 @@ export function formatWeek(days: { date: string; totals: Macros | null }[]): str
 }
 
 /**
- * Text for /start and /help.
+ * Text for /start and /help, grouped by what the owner wants to do.
  *
- * @returns The message text.
+ * @returns The message as Telegram HTML: bold headings only, so it must be sent in HTML mode
+ *   and must not contain any other angle bracket or ampersand.
  */
 export function helpText(): string {
   return [
-    "Send a photo of a meal (a caption helps), or describe what you ate, and I'll log its calories and protein.",
-    "To correct an estimate, send the correction right after it, or reply to it at any time.",
-    "Send the number or name of a saved meal to log it again.",
+    "<b>Log a meal</b>",
+    "Send a photo, or describe what you ate.",
+    "A caption with weights or ingredients makes it more accurate.",
     "",
+    "<b>Fix a mistake</b>",
+    "Send the correction as your next message, or reply to the estimate.",
+    "/undo - remove the last meal",
+    "",
+    "<b>See your day</b>",
     "/today - today's meals and totals",
     "/week - the last 7 days",
-    "/undo - remove the last logged meal",
-    "/save <name> - save the last meal, or the one you reply to, for reuse",
-    "/meals - list your saved meals with their numbers",
-    "/forget <number or name> - delete a saved meal",
-    "/goal - show your daily targets",
-    "/goal <kcal> <protein> - set your daily targets",
-    "/summary - turn the daily summary off or on",
-    "/summary 2030 - set its time (24-hour clock)",
-    "/id - show your Telegram user ID",
-    "/help - show this message",
+    "",
+    "<b>Saved meals</b>",
+    "/save oats - save the last meal, or the one you reply to",
+    "/meals - list them with their numbers",
+    "Send a number or a name to log one again.",
+    "/forget oats - delete one, by name or number",
+    "",
+    "<b>Settings</b>",
+    "/goal 2200 150 - daily calorie and protein targets",
+    "/summary 2030 - time of the daily summary",
+    "/summary - turn the summary off or on",
   ].join("\n");
 }

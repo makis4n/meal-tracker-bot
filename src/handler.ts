@@ -134,7 +134,7 @@ async function handleCommand(
   switch (command?.name) {
     case "start":
     case "help":
-      await send(helpText());
+      await telegram.sendMessage(chatId, helpText(), { html: true });
       return;
     case "today":
       await send(

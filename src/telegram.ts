@@ -27,7 +27,7 @@ export interface TelegramApi {
   sendMessage(
     chatId: number,
     text: string,
-    opts?: { replyToMessageId?: number },
+    opts?: { replyToMessageId?: number; html?: boolean },
   ): Promise<{ message_id: number }>;
   sendChatAction(chatId: number, action: "typing"): Promise<void>;
   downloadFile(fileId: string): Promise<{ bytes: ArrayBuffer; mediaType: string }>;
@@ -83,6 +83,8 @@ export function createTelegramApi(botToken: string): TelegramApi {
         chat_id: chatId,
         text:
           text.length > MAX_MESSAGE_LENGTH ? `${text.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : text,
+        // Plain text unless asked: model and user text is never escaped for HTML.
+        parse_mode: opts?.html ? "HTML" : undefined,
         reply_parameters:
           opts?.replyToMessageId === undefined
             ? undefined

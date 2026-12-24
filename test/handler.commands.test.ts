@@ -706,15 +706,46 @@ describe("other commands", () => {
 
     await send({ text: command });
 
-    expect(telegram.lastText).toContain("/undo - remove the last logged meal");
+    expect(telegram.lastText).toContain("/undo - remove the last meal");
   });
 
-  it.each(["/save <name>", "/meals", "/forget <number or name>"])("lists %s in the help text", async (usage) => {
+  it.each([
+    "/undo",
+    "/today",
+    "/week",
+    "/save oats",
+    "/meals",
+    "/forget oats",
+    "/goal 2200 150",
+    "/summary 2030",
+    "/summary",
+  ])("lists %s in the help text", async (usage) => {
     const { send, telegram } = createBot();
 
     await send({ text: "/help" });
 
     expect(telegram.lastText).toContain(`\n${usage} - `);
+  });
+
+  it("sends the help in HTML mode with nothing but bold headings as markup", async () => {
+    const { send, telegram } = createBot();
+
+    await send({ text: "/help" });
+
+    expect(telegram.sent.at(-1)?.html).toBe(true);
+    // Any other angle bracket or ampersand would be read as markup and rejected by Telegram.
+    expect(telegram.lastText.replace(/<\/?b>/g, "")).not.toMatch(/[<>&]/);
+    expect(telegram.lastText.match(/<b>/g)).toHaveLength(telegram.lastText.match(/<\/b>/g)!.length);
+  });
+
+  it("sends every other reply as plain text", async () => {
+    const { send, telegram } = createBot();
+
+    await send({ text: "/today" });
+    await send({ text: "/meals" });
+    await send({ text: "/goal" });
+
+    expect(telegram.sent.map((message) => message.html)).toEqual([undefined, undefined, undefined]);
   });
 
   it.each(["/dance", "/"])("answers %j as an unknown command without estimating", async (text) => {

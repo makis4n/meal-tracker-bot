@@ -89,6 +89,20 @@ describe("sendMessage", () => {
   });
 });
 
+describe("sendMessage formatting", () => {
+  it("asks for HTML only when told to", async () => {
+    const calls = stubFetch(sendOk);
+
+    await api.sendMessage(1, "<b>hi</b>", { html: true });
+    await api.sendMessage(1, "hi");
+
+    expect(calls.map((call) => call.body)).toEqual([
+      { chat_id: 1, text: "<b>hi</b>", parse_mode: "HTML" },
+      { chat_id: 1, text: "hi" },
+    ]);
+  });
+});
+
 describe("downloadFile", () => {
   it.each([
     ["photos/a.jpg", "image/jpeg"],

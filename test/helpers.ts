@@ -13,17 +13,34 @@ export const at = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 export const NOON = at("2026-12-21T11:00:00Z");
 
 export class FakeTelegram implements TelegramApi {
-  sent: { chatId: number; text: string; replyTo: number | undefined; messageId: number }[] = [];
+  sent: {
+    chatId: number;
+    text: string;
+    replyTo: number | undefined;
+    messageId: number;
+    /** Present only for messages sent in HTML mode. */
+    html?: true;
+  }[] = [];
   actions: number[] = [];
   downloads: string[] = [];
   downloadError: Error | null = null;
   sendError: Error | null = null;
   private nextMessageId = 1000;
 
-  async sendMessage(chatId: number, text: string, opts?: { replyToMessageId?: number }) {
+  async sendMessage(
+    chatId: number,
+    text: string,
+    opts?: { replyToMessageId?: number; html?: boolean },
+  ) {
     if (this.sendError) throw this.sendError;
     const messageId = this.nextMessageId++;
-    this.sent.push({ chatId, text, replyTo: opts?.replyToMessageId, messageId });
+    this.sent.push({
+      chatId,
+      text,
+      replyTo: opts?.replyToMessageId,
+      messageId,
+      ...(opts?.html ? { html: true as const } : {}),
+    });
     return { message_id: messageId };
   }
 
