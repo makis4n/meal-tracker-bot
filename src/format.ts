@@ -145,7 +145,7 @@ export function helpText(): string {
     "/goal - show your daily targets",
     "/goal <kcal> <protein> - set your daily targets",
     "/summary - turn the daily summary off or on",
-    "/summary 2030 - set its time (24-hour clock; 20:30 works too)",
+    "/summary 2030 - set its time (24-hour clock)",
     "/id - show your Telegram user ID",
     "/help - show this message",
   ].join("\n");

@@ -37,7 +37,7 @@ const DOCUMENT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gi
 // A message sent this soon after a meal may be a correction of it, even without a reply.
 const FOLLOW_UP_WINDOW_SECONDS = 60 * 60;
 const SUMMARY_USAGE =
-  "Usage: /summary 2030 sets the time (24-hour clock; 20:30 works too). /summary alone turns it off or on.";
+  "Usage: /summary 2030 sets the time (24-hour clock). /summary alone turns it off or on.";
 const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
 
 /**

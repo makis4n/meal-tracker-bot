@@ -173,7 +173,7 @@ describe("/week", () => {
 
 describe("/summary", () => {
   const USAGE =
-    "Usage: /summary 2030 sets the time (24-hour clock; 20:30 works too). /summary alone turns it off or on.";
+    "Usage: /summary 2030 sets the time (24-hour clock). /summary alone turns it off or on.";
   const settings = () =>
     rows("SELECT summary_minutes, summary_enabled, last_summary_date FROM chat_settings");
 
