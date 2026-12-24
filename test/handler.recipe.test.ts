@@ -24,9 +24,8 @@ const NOT_A_RECIPE =
   "I couldn't turn that into a recipe. Name a dish, and optionally the ingredients you have.";
 const NOT_TIED = "That message isn't tied to a logged meal or a recipe.";
 const NO_TARGETS = "No targets set, so portions are not sized to a goal. /goal 2200 150 sets them.";
-const CHANGE_HINT = "Reply with a change, for example: make it 6 portions.";
+const HINT = "Reply with a change, or /save <name> to keep one portion.";
 const MISSED_AIM = "Could not get within 10% of your aim with these ingredients.";
-const SAVE_HINT = "Reply /save <name> to keep one portion as a saved meal.";
 
 /** Sums to 2,328.1 kcal and 218.73 g protein, so 582 kcal and 54.7 g in each of 4 portions. */
 const friedRice: Recipe = {
@@ -129,8 +128,7 @@ describe("/recipe reply", () => {
         "Note: Day-old rice works best.",
         "",
         MISSED_AIM,
-        CHANGE_HINT,
-        SAVE_HINT,
+        HINT,
       ].join("\n"),
     });
   });
@@ -152,7 +150,7 @@ describe("/recipe reply", () => {
     const { telegram } = await withRecipe();
 
     expect(telegram.lastText).not.toContain("(aim");
-    expect(telegram.lastText.split("\n").slice(-3)).toEqual([NO_TARGETS, CHANGE_HINT, SAVE_HINT]);
+    expect(telegram.lastText.split("\n").slice(-2)).toEqual([NO_TARGETS, HINT]);
   });
 });
 

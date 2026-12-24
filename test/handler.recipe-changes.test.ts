@@ -24,8 +24,7 @@ const TOO_OLD = "That recipe is too old to change. Send /recipe again with what 
 const NOT_TIED_REPLY =
   "That message isn't tied to a logged meal. To log something new, send it without replying.";
 const MISSED_AIM = "Could not get within 10% of your aim with these ingredients.";
-const CHANGE_HINT = "Reply with a change, for example: make it 6 portions.";
-const SAVE_HINT = "Reply /save <name> to keep one portion as a saved meal.";
+const HINT = "Reply with a change, or /save <name> to keep one portion.";
 
 /** `/goal 3000 150` with three main meals, so 10% is exactly 100 kcal and 5 g. */
 const AIM = { calories: 1000, protein_g: 50 };
@@ -263,14 +262,14 @@ describe("missed aim line", () => {
   it("sits directly above the two hints when the final recipe is still off", async () => {
     const { telegram } = await cook(dish(1300, 50), dish(1200, 50));
 
-    expect(telegram.lastText.split("\n").slice(-3)).toEqual([MISSED_AIM, CHANGE_HINT, SAVE_HINT]);
+    expect(telegram.lastText.split("\n").slice(-2)).toEqual([MISSED_AIM, HINT]);
   });
 
   it("is left out when the adjusted recipe is within 10%", async () => {
     const { telegram } = await cook(dish(1300, 50), dish(1100, 50));
 
     expect(telegram.lastText).not.toContain(MISSED_AIM);
-    expect(telegram.lastText.split("\n").slice(-2)).toEqual([CHANGE_HINT, SAVE_HINT]);
+    expect(telegram.lastText.split("\n").at(-1)).toBe(HINT);
   });
 });
 

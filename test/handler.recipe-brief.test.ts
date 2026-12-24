@@ -91,8 +91,7 @@ const FULL_UPDATED = [
   "Method",
   "1. Cook it.",
   "",
-  "Reply with a change, for example: make it 6 portions.",
-  "Reply /save <name> to keep one portion as a saved meal.",
+  "Reply with a change, or /save <name> to keep one portion.",
 ].join("\n");
 
 describe("short answer to a change", () => {

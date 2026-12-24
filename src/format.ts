@@ -142,8 +142,7 @@ export function formatRecipeReply(input: {
             : "No targets set, so portions are not sized to a goal. /goal 2200 150 sets them.",
         ]),
     ...(input.missedAim ? [MISSED_AIM] : []),
-    "Reply with a change, for example: make it 6 portions.",
-    "Reply /save <name> to keep one portion as a saved meal.",
+    "Reply with a change, or /save <name> to keep one portion.",
   ].join("\n");
 }
 
