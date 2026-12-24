@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import type { MealRow } from "../src/db";
-import type { Estimator, MealEstimate } from "../src/estimate";
+import type { Estimator, FollowUp, MealEstimate } from "../src/estimate";
 import { handleUpdate, type Deps } from "../src/handler";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "../src/telegram";
 
@@ -46,7 +46,9 @@ export class FakeTelegram implements TelegramApi {
 export class FakeEstimator implements Estimator {
   estimates: Parameters<Estimator["estimate"]>[0][] = [];
   revisions: { previous: MealEstimate; correction: string }[] = [];
+  interpretations: Parameters<Estimator["interpret"]>[0][] = [];
   private script: (MealEstimate | Error)[] = [];
+  private followUps: (FollowUp | Error)[] = [];
 
   willReturn(...results: (MealEstimate | Error)[]) {
     this.script.push(...results);
@@ -55,6 +57,19 @@ export class FakeEstimator implements Estimator {
   async estimate(input: Parameters<Estimator["estimate"]>[0]) {
     this.estimates.push(input);
     return this.next();
+  }
+
+  /** Script the answers to messages sent shortly after a meal without replying. */
+  willInterpret(...results: (FollowUp | Error)[]) {
+    this.followUps.push(...results);
+  }
+
+  async interpret(input: Parameters<Estimator["interpret"]>[0]) {
+    this.interpretations.push(input);
+    const result = this.followUps.shift();
+    if (!result) throw new Error("FakeEstimator has no scripted follow-up left");
+    if (result instanceof Error) throw result;
+    return result;
   }
 
   async revise(previous: MealEstimate, correction: string) {

@@ -4,7 +4,7 @@ import { at, createBot, estimateOf, links, meals, rows } from "./helpers";
 const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
 const targets = () => rows("SELECT calories, protein_g FROM targets");
 
-/** Log one text meal on the given instant. */
+/** Log one meal on the given instant. Sent as a photo, which is always a new meal. */
 async function log(
   bot: ReturnType<typeof createBot>,
   name: string,
@@ -13,7 +13,7 @@ async function log(
   iso = "2026-12-21T11:00:00Z",
 ) {
   bot.estimator.willReturn(estimateOf(name, calories, protein));
-  await bot.send({ text: name, date: at(iso) });
+  await bot.send({ photo: [{ file_id: name, width: 800, height: 600 }], date: at(iso) });
 }
 
 describe("/today", () => {

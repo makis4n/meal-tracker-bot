@@ -240,6 +240,114 @@ describe("corrections", () => {
   });
 });
 
+describe("text sent shortly after a meal, not as a reply", () => {
+  const UPDATED = "Updated the meal you logged earlier.";
+
+  /** A photo meal at noon; the follow-up text arrives `minutesLater`. */
+  async function afterPhotoMeal(minutesLater: number) {
+    const bot = createBot();
+    bot.estimator.willReturn(estimateOf("Banana bread", 940, 12));
+    await bot.send({ photo });
+    const followUp = (text: string) =>
+      bot.send({ text, date: at("2026-12-21T11:00:00Z") + minutesLater * 60 });
+    return { ...bot, followUp };
+  }
+
+  it("updates the meal in place when the text corrects it, so the day counts it once", async () => {
+    const { followUp, estimator, telegram } = await afterPhotoMeal(1);
+    estimator.willInterpret({
+      target: "previous_meal",
+      estimate: estimateOf("Sticky toffee pudding", 620, 5.8),
+    });
+
+    await followUp("thats a sticky toffee pudding");
+
+    expect(estimator.interpretations).toMatchObject([
+      {
+        text: "thats a sticky toffee pudding",
+        previous: { description: "Banana bread" },
+        minutesAgo: 1,
+      },
+    ]);
+    expect(estimator.estimates).toHaveLength(1);
+    expect(await meals()).toMatchObject([
+      { id: 1, source: "photo", description: "Sticky toffee pudding", calories: 620 },
+    ]);
+    expect(telegram.lastText.split("\n")[0]).toBe(UPDATED);
+    expect(telegram.lastText).toContain("Today: 620 kcal · 5.8 g protein");
+  });
+
+  it("links the correction and its answer to the corrected meal", async () => {
+    const { followUp, estimator } = await afterPhotoMeal(1);
+    estimator.willInterpret({ target: "previous_meal", estimate: estimateOf("Pudding", 620, 6) });
+
+    await followUp("thats a pudding");
+
+    expect((await links()).map((l) => l.meal_id)).toEqual([1, 1, 1, 1]);
+  });
+
+  it("logs a second meal when the text describes something else", async () => {
+    const { followUp, estimator, telegram } = await afterPhotoMeal(5);
+    estimator.willInterpret({ target: "new_meal", estimate: estimateOf("Latte", 150, 8) });
+
+    await followUp("also had a latte");
+
+    expect(await meals()).toMatchObject([
+      { description: "Banana bread", calories: 940 },
+      { description: "Latte", source: "text", user_text: "also had a latte" },
+    ]);
+    expect(telegram.lastText).not.toContain(UPDATED);
+    expect(telegram.lastText).toContain("Today: 1,090 kcal · 20 g protein");
+  });
+
+  it("changes nothing when the text is neither a correction nor a meal", async () => {
+    const { followUp, estimator, telegram } = await afterPhotoMeal(2);
+    estimator.willInterpret({ target: "previous_meal", estimate: notAMeal });
+
+    await followUp("thanks");
+
+    expect(telegram.lastText).toBe(NOT_FOUND);
+    expect(await meals()).toMatchObject([{ description: "Banana bread", calories: 940 }]);
+  });
+
+  it("keeps the meal unchanged and says so when the check fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { followUp, estimator, telegram } = await afterPhotoMeal(2);
+    estimator.willInterpret(new EstimateError("timeout"));
+
+    await followUp("thats a pudding");
+
+    expect(telegram.lastText).toBe(FAILED);
+    expect(await meals()).toMatchObject([{ description: "Banana bread", calories: 940 }]);
+  });
+
+  it.each([
+    // The photo itself accounts for the first estimate call.
+    ["exactly an hour later", 60, 1, 1],
+    ["more than an hour later", 61, 0, 2],
+  ])("checks against the meal %s only inside the hour", async (_label, minutes, interpreted, estimated) => {
+    const { followUp, estimator } = await afterPhotoMeal(minutes);
+    estimator.willInterpret({ target: "new_meal", estimate: estimateOf("Soup", 200, 8) });
+    estimator.willReturn(estimateOf("Soup", 200, 8));
+
+    await followUp("a bowl of soup");
+
+    expect(estimator.interpretations).toHaveLength(interpreted);
+    expect(estimator.estimates).toHaveLength(estimated);
+    expect(await meals()).toHaveLength(2);
+  });
+
+  it("marks a correction made by replying as an update too", async () => {
+    const { send, replyTo, estimator, telegram } = await afterPhotoMeal(0);
+    estimator.willReturn(estimateOf("Pudding", 620, 6));
+
+    await send({ text: "thats a pudding", reply_to_message: replyTo(1000) });
+
+    expect(telegram.lastText.split("\n")[0]).toBe(UPDATED);
+    expect(await meals()).toHaveLength(1);
+  });
+});
+
 describe("access control", () => {
   it.each([
     ["another user", { from: { id: STRANGER }, chat: { id: STRANGER, type: "private" } }],

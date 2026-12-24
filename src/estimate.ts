@@ -15,12 +15,25 @@ export const MealEstimateSchema = z.object({
 
 export type MealEstimate = z.infer<typeof MealEstimateSchema>;
 
+/** What a message sent shortly after a logged meal turned out to be. */
+export const FollowUpSchema = z.object({
+  target: z.enum(["previous_meal", "new_meal"]),
+  estimate: MealEstimateSchema,
+});
+
+export type FollowUp = z.infer<typeof FollowUpSchema>;
+
 export interface Estimator {
   estimate(input: {
     image?: { base64: string; mediaType: string };
     text?: string;
   }): Promise<MealEstimate>;
   revise(previous: MealEstimate, correction: string): Promise<MealEstimate>;
+  /**
+   * Decide whether a message that is not a reply corrects the meal logged just before it
+   * or describes a new one, and estimate accordingly.
+   */
+  interpret(input: { text: string; previous: MealEstimate; minutesAgo: number }): Promise<FollowUp>;
 }
 
 /** A failed estimate. `reason` is a short machine-readable code meant for logs. */
@@ -91,7 +104,10 @@ export function createEstimator(opts: {
   const client = new Anthropic({ apiKey: opts.apiKey, maxRetries: 0, timeout: 35_000 });
   const effort = EFFORTS.find((e) => e === opts.effort) ?? "medium";
 
-  async function request(content: Anthropic.Beta.BetaContentBlockParam[]): Promise<MealEstimate> {
+  async function request<Schema extends z.ZodType>(
+    schema: Schema,
+    content: Anthropic.Beta.BetaContentBlockParam[],
+  ): Promise<z.infer<Schema>> {
     let response;
     try {
       response = await client.beta.messages.parse({
@@ -100,7 +116,7 @@ export function createEstimator(opts: {
         betas: ["server-side-fallback-2026-07-01"],
         // A safety-classifier decline is retried server-side on the recommended model.
         fallbacks: "default",
-        output_config: { effort, format: betaZodOutputFormat(MealEstimateSchema) },
+        output_config: { effort, format: betaZodOutputFormat(schema) },
         system: SYSTEM_PROMPT,
         messages: [{ role: "user", content }],
       });
@@ -130,11 +146,11 @@ export function createEstimator(opts: {
         type: "text",
         text: text ? `What the user wrote about this meal: ${text}` : "Estimate this meal.",
       });
-      return request(content);
+      return request(MealEstimateSchema, content);
     },
 
     revise(previous, correction) {
-      return request([
+      return request(MealEstimateSchema, [
         {
           type: "text",
           text: `This is the current estimate for a meal:
@@ -143,6 +159,20 @@ ${JSON.stringify(previous)}
 The user's correction: ${correction}
 
 Return the full updated estimate, keeping unaffected items as they were. If the message is not a correction you can apply to this meal, set is_meal to false.`,
+        },
+      ]);
+    },
+
+    interpret({ text, previous, minutesAgo }) {
+      return request(FollowUpSchema, [
+        {
+          type: "text",
+          text: `The user logged this meal ${minutesAgo} minutes ago:
+${JSON.stringify(previous)}
+
+They have now sent this message, not as a reply to anything: ${text}
+
+Decide what the message is. If it corrects, renames or adjusts the meal above, for example by saying what the food really was, changing a portion, or adding something that was part of that meal, set target to "previous_meal" and return the full updated estimate for that meal, keeping unaffected items as they were. If it describes something else they ate or drank, set target to "new_meal" and return an estimate of only the new food. If it is neither, set target to "new_meal" and is_meal to false with empty items.`,
         },
       ]);
     },

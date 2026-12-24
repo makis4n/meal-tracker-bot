@@ -53,6 +53,7 @@ export function formatTotalsLine(label: string, totals: Macros, targets: Targets
  * @param input.dayLabel "Today" or the meal's date label.
  * @param input.totals Totals for the meal's date.
  * @param input.targets Daily targets, or null.
+ * @param input.updated Whether an existing meal was changed instead of a new one logged.
  * @returns The message text.
  */
 export function formatEstimateReply(input: {
@@ -60,12 +61,15 @@ export function formatEstimateReply(input: {
   dayLabel: string;
   totals: Macros;
   targets: Targets | null;
+  /** True when an existing meal was changed, so the owner can see nothing was added. */
+  updated?: boolean;
 }): string {
   const { meal } = input;
   const shown =
     meal.items.length > MAX_ITEM_LINES ? meal.items.slice(0, MAX_ITEM_LINES - 1) : meal.items;
   const hidden = meal.items.length - shown.length;
   return [
+    ...(input.updated ? ["Updated the meal you logged earlier."] : []),
     `${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`,
     ...shown.map(
       (item) =>
@@ -133,7 +137,7 @@ export function formatWeek(days: { date: string; totals: Macros | null }[]): str
 export function helpText(): string {
   return [
     "Send a photo of a meal (a caption helps), or describe what you ate, and I'll log its calories and protein.",
-    "Reply to an estimate to correct it.",
+    "To correct an estimate, send the correction right after it, or reply to it at any time.",
     "",
     "/today - today's meals and totals",
     "/week - the last 7 days",

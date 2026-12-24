@@ -78,7 +78,7 @@ npx wrangler secret put ALLOWED_USER_ID
 
 - Send a photo of a meal. A caption improves the estimate: weights, ingredients, brand, cooking method, or "I ate half" all override what the photo suggests. A nutrition label in the photo is read directly.
 - Or just describe what you ate, in English or Swedish.
-- Reply to an estimate (or to your original message) to correct it, for example "the rice was 300 g".
+- To correct an estimate, send the correction as your next message ("that was a sticky toffee pudding", "the rice was 300 g"). Within an hour of the meal the bot works out whether your text corrects it or is something new, and a corrected meal is updated in place, never counted twice. Replying to the estimate, or to your original message, always corrects that meal, at any time.
 
 | Command | Effect |
 | --- | --- |

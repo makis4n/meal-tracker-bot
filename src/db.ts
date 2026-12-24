@@ -188,6 +188,20 @@ export async function findMealByMessage(
 }
 
 /**
+ * Load the most recently logged meal of a chat.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The meal, or null if the chat has none.
+ */
+export async function getLatestMeal(db: D1Database, chatId: number): Promise<MealRow | null> {
+  return db
+    .prepare("SELECT * FROM meals WHERE chat_id = ? ORDER BY id DESC LIMIT 1")
+    .bind(chatId)
+    .first<MealRow>();
+}
+
+/**
  * Delete the most recently logged meal of a chat, with its message links.
  *
  * @param db Database.
@@ -195,10 +209,7 @@ export async function findMealByMessage(
  * @returns The deleted meal, or null if the chat has none.
  */
 export async function deleteLatestMeal(db: D1Database, chatId: number): Promise<MealRow | null> {
-  const meal = await db
-    .prepare("SELECT * FROM meals WHERE chat_id = ? ORDER BY id DESC LIMIT 1")
-    .bind(chatId)
-    .first<MealRow>();
+  const meal = await getLatestMeal(db, chatId);
   if (!meal) return null;
   await db.batch([
     db.prepare("DELETE FROM meal_messages WHERE meal_id = ?").bind(meal.id),

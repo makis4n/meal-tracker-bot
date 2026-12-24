@@ -29,7 +29,9 @@ const NO_MEAL_TO_CORRECT =
 const UNREADABLE_FILE = "I can't read that file. Send it as a photo instead.";
 // Telegram re-encodes photos as JPEG, but a file arrives as it is, and Claude reads only these.
 const DOCUMENT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-const GOAL_USAGE ="Usage: /goal <kcal 500-10000> <protein 10-500>";
+// A message sent this soon after a meal may be a correction of it, even without a reply.
+const FOLLOW_UP_WINDOW_SECONDS = 60 * 60;
+const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
 
 /**
  * Handle one Telegram update.
@@ -72,7 +74,13 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
     else await reply(message, UNREADABLE_FILE, deps);
   } else if (message.text) {
     if (!message.reply_to_message) {
-      await logText(message.text, message, deps);
+      const recent = await store.getLatestMeal(deps.db, chatId);
+      const age = recent ? message.date - recent.logged_at : -1;
+      if (recent && age >= 0 && age <= FOLLOW_UP_WINDOW_SECONDS) {
+        await logFollowUp(recent, message.text, message, deps);
+      } else {
+        await logText(message.text, message, deps);
+      }
       return;
     }
     const mealId = await store.findMealByMessage(
@@ -189,16 +197,42 @@ async function logText(text: string, message: TelegramMessage, deps: Deps): Prom
 }
 
 /**
+ * Handle text sent shortly after a meal without replying to it. People type a correction as
+ * a plain message, and logging that as a new meal counts the food twice, so the model decides
+ * whether the text corrects the recent meal or describes another one.
+ */
+async function logFollowUp(
+  recent: store.MealRow,
+  text: string,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  const result = await tryEstimate(message, deps, () =>
+    deps.estimator.interpret({
+      text,
+      previous: store.rowToEstimate(recent),
+      minutesAgo: Math.round((message.date - recent.logged_at) / 60),
+    }),
+  );
+  if (!result) return;
+  if (result.estimate.is_meal && result.target === "previous_meal") {
+    await applyCorrection(recent, result.estimate, message, deps);
+  } else {
+    await logMeal(result.estimate, "text", text, message, deps);
+  }
+}
+
+/**
  * Show "typing", run the estimate, and tell the chat if it fails (returning null).
  * `correcting` is the meal being corrected, if any: the failure messages are linked to it,
  * so a retry sent as a reply to them still corrects that meal.
  */
-async function tryEstimate(
+async function tryEstimate<T>(
   message: TelegramMessage,
   deps: Deps,
-  run: () => Promise<MealEstimate>,
+  run: () => Promise<T>,
   correcting?: store.MealRow,
-): Promise<MealEstimate | null> {
+): Promise<T | null> {
   // The indicator is cosmetic, so its failure must not lose the meal.
   await deps.telegram
     .sendChatAction(message.chat.id, "typing")
@@ -267,9 +301,19 @@ async function correctMeal(
     await store.linkMessage(deps.db, message.chat.id, sent.message_id, meal.id);
     return;
   }
+  await applyCorrection(meal, estimate, message, deps);
+}
+
+/** Replace a meal's estimate in place and reply with the result. */
+async function applyCorrection(
+  meal: store.MealRow,
+  estimate: MealEstimate,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
   const values = mealValues(estimate);
   await store.updateMeal(deps.db, meal.id, values);
-  await replyWithEstimate(meal.id, estimate, values, meal.local_date, message, deps);
+  await replyWithEstimate(meal.id, estimate, values, meal.local_date, message, deps, true);
 }
 
 /** Reply with the estimate and the day's totals, then link both messages to the meal. */
@@ -280,6 +324,7 @@ async function replyWithEstimate(
   date: string,
   message: TelegramMessage,
   deps: Deps,
+  updated = false,
 ): Promise<void> {
   const chatId = message.chat.id;
   // Linked before replying, so the meal stays correctable even if the reply fails to send.
@@ -289,6 +334,7 @@ async function replyWithEstimate(
     dayLabel: dayLabel(date, localDate(message.date, deps.config.timeZone)),
     totals: await store.totalsForDate(deps.db, chatId, date),
     targets: await store.getTargets(deps.db, chatId),
+    updated,
   });
   const sent = await reply(message, text, deps);
   await store.linkMessage(deps.db, chatId, sent.message_id, mealId);
