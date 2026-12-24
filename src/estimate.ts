@@ -1,0 +1,150 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+
+// No totals on purpose: the code sums the items rather than trusting model arithmetic.
+export const MealEstimateSchema = z.object({
+  is_meal: z.boolean(),
+  description: z.string(),
+  items: z.array(
+    z.object({ name: z.string(), grams: z.number(), calories: z.number(), protein_g: z.number() }),
+  ),
+  confidence: z.enum(["low", "medium", "high"]),
+  note: z.string(),
+});
+
+export type MealEstimate = z.infer<typeof MealEstimateSchema>;
+
+export interface Estimator {
+  estimate(input: {
+    image?: { base64: string; mediaType: string };
+    text?: string;
+  }): Promise<MealEstimate>;
+  revise(previous: MealEstimate, correction: string): Promise<MealEstimate>;
+}
+
+/** A failed estimate. `reason` is a short machine-readable code meant for logs. */
+export class EstimateError extends Error {
+  constructor(
+    public reason: string,
+    message?: string,
+  ) {
+    super(message ?? `Estimate failed: ${reason}`);
+    this.name = "EstimateError";
+  }
+}
+
+const SYSTEM_PROMPT = `You estimate what one person ate, from a photo, a short description, or both, for their personal calorie and protein log.
+
+Anything the user states, such as weights, ingredients, brand, cooking method or "half of this", is fact and overrides what the photo suggests. Weights are as eaten, so cooked weight for cooked food. Include cooking fat, dressings and sauces as their own items when they are likely present, since they are the usual source of under-counting. If the photo shows a nutrition label or packaging with figures, read the figures and scale them to the amount eaten instead of estimating.
+
+Give one item per distinct food, each with its weight in grams, calories and grams of protein. The description is a short name for the whole meal, about six words at most. Confidence reflects mostly how sure you are about portion sizes. The note is one short sentence naming the biggest uncertainty, or an empty string if there is none.
+
+Drinks that contain calories count. If there is no food or drink to log, set is_meal to false and leave the items empty. The user may write in English or Swedish; always answer in English.`;
+
+type Effort = NonNullable<Anthropic.Beta.BetaOutputConfig["effort"]>;
+type ImageMediaType = Anthropic.Beta.BetaBase64ImageSource["media_type"];
+
+const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
+const IMAGE_MEDIA_TYPES: readonly ImageMediaType[] = [
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+];
+
+function toEstimateError(error: unknown): unknown {
+  if (error instanceof Anthropic.AuthenticationError) return new EstimateError("auth", error.message);
+  if (error instanceof Anthropic.RateLimitError) {
+    return new EstimateError("rate_limit", error.message);
+  }
+  if (error instanceof Anthropic.APIConnectionTimeoutError) {
+    return new EstimateError("timeout", error.message);
+  }
+  if (error instanceof Anthropic.APIConnectionError) {
+    return new EstimateError("connection", error.message);
+  }
+  if (error instanceof Anthropic.APIError) {
+    return new EstimateError(`api_${error.status}`, error.message);
+  }
+  // What is left of the SDK's own errors is parse() failing on cut-off or invalid JSON.
+  if (error instanceof Anthropic.AnthropicError) {
+    return new EstimateError("unparseable", error.message);
+  }
+  return error;
+}
+
+/**
+ * Create a Claude-backed meal estimator.
+ *
+ * @param opts.apiKey Anthropic API key.
+ * @param opts.model Model id.
+ * @param opts.effort Effort level; anything unrecognised falls back to "medium".
+ * @returns The estimator. Both methods throw EstimateError when the API call
+ *   fails or yields no usable output.
+ */
+export function createEstimator(opts: {
+  apiKey: string;
+  model: string;
+  effort: string;
+}): Estimator {
+  const client = new Anthropic({ apiKey: opts.apiKey, maxRetries: 0, timeout: 35_000 });
+  const effort = EFFORTS.find((e) => e === opts.effort) ?? "medium";
+
+  async function request(content: Anthropic.Beta.BetaContentBlockParam[]): Promise<MealEstimate> {
+    let response;
+    try {
+      response = await client.beta.messages.parse({
+        model: opts.model,
+        max_tokens: 16000,
+        betas: ["server-side-fallback-2026-07-01"],
+        // A safety-classifier decline is retried server-side on the recommended model.
+        fallbacks: "default",
+        output_config: { effort, format: betaZodOutputFormat(MealEstimateSchema) },
+        system: SYSTEM_PROMPT,
+        messages: [{ role: "user", content }],
+      });
+    } catch (error) {
+      throw toEstimateError(error);
+    }
+    if (response.stop_reason !== "end_turn" || !response.parsed_output) {
+      throw new EstimateError(String(response.stop_reason));
+    }
+    return response.parsed_output;
+  }
+
+  return {
+    estimate({ image, text }) {
+      const content: Anthropic.Beta.BetaContentBlockParam[] = [];
+      if (image) {
+        content.push({
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: IMAGE_MEDIA_TYPES.find((t) => t === image.mediaType) ?? "image/jpeg",
+            data: image.base64,
+          },
+        });
+      }
+      content.push({
+        type: "text",
+        text: text ? `What the user wrote about this meal: ${text}` : "Estimate this meal.",
+      });
+      return request(content);
+    },
+
+    revise(previous, correction) {
+      return request([
+        {
+          type: "text",
+          text: `This is the current estimate for a meal:
+${JSON.stringify(previous)}
+
+The user's correction: ${correction}
+
+Return the full updated estimate, keeping unaffected items as they were. If the message is not a correction you can apply to this meal, set is_meal to false.`,
+        },
+      ]);
+    },
+  };
+}

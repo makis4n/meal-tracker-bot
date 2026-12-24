@@ -1,0 +1,152 @@
+# meal-tracker-bot
+
+A personal Telegram bot on a Cloudflare Worker for tracking calories and protein. Send a meal photo or a description; Claude estimates it, the estimate is stored in D1, and the bot replies with the day's running total. An evening summary is sent by cron. Only one Telegram user (you) can use it, and photos are never stored.
+
+## Setup
+
+1. In Telegram, message @BotFather, send `/newbot`, and keep the bot token.
+
+2. Install dependencies.
+
+```sh
+npm install
+```
+
+3. Create the database, then paste the printed id into `database_id` in `wrangler.jsonc`. If your Wrangler login can see more than one Cloudflare account, it asks which one to use here and again at deploy; to make the choice permanent, add `"account_id": "<id>"` to `wrangler.jsonc` (`npx wrangler whoami` lists the ids).
+
+```sh
+npx wrangler d1 create meal-tracker
+```
+
+4. Create the tables.
+
+```sh
+npm run db:migrate:remote
+```
+
+5. Set the secrets. Each command prompts for the value.
+
+The bot token from BotFather:
+
+```sh
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+```
+
+The webhook secret is a value you make up (1-256 characters of `A-Z a-z 0-9 _ -`). Generate one and keep it for step 7:
+
+```sh
+openssl rand -hex 32
+```
+
+```sh
+npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+```
+
+An API key from the Claude Console:
+
+```sh
+npx wrangler secret put ANTHROPIC_API_KEY
+```
+
+Your Telegram user id. You will learn it in step 8, so enter `0` for now:
+
+```sh
+npx wrangler secret put ALLOWED_USER_ID
+```
+
+6. Deploy. Note the Worker URL it prints.
+
+```sh
+npm run deploy
+```
+
+7. Register the webhook, replacing the three placeholders.
+
+```sh
+curl "https://api.telegram.org/bot<bot-token>/setWebhook" \
+  -H "content-type: application/json" \
+  -d '{"url":"https://<worker>/telegram/webhook","secret_token":"<webhook-secret>","allowed_updates":["message"]}'
+```
+
+8. Send `/id` to your bot, then set `ALLOWED_USER_ID` to the number it replies with.
+
+```sh
+npx wrangler secret put ALLOWED_USER_ID
+```
+
+## Usage
+
+- Send a photo of a meal. A caption improves the estimate: weights, ingredients, brand, cooking method, or "I ate half" all override what the photo suggests. A nutrition label in the photo is read directly.
+- Or just describe what you ate, in English or Swedish.
+- Reply to an estimate (or to your original message) to correct it, for example "the rice was 300 g".
+
+| Command | Effect |
+| --- | --- |
+| `/today` | Today's meals and totals |
+| `/week` | The last 7 days and their average |
+| `/undo` | Remove the last logged meal |
+| `/goal` | Show daily targets |
+| `/goal 2200 150` | Set targets: kcal (500-10000) and protein in grams (10-500) |
+| `/id` | Show your Telegram user id |
+| `/help` | List the commands |
+
+## Local development
+
+Create `.dev.vars` from the example and fill it in.
+
+```sh
+cp .dev.vars.example .dev.vars
+```
+
+Create the local tables.
+
+```sh
+npm run db:migrate:local
+```
+
+Start the Worker.
+
+```sh
+npm run dev
+```
+
+Trigger the cron. The summary is only sent if the local hour equals `SUMMARY_HOUR` and you have logged a meal today.
+
+```sh
+curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=0+*+*+*+*"
+```
+
+Run the tests. They use a local D1 and fake Telegram and Claude, and make no network calls.
+
+```sh
+npm test
+```
+
+Check types.
+
+```sh
+npm run typecheck
+```
+
+```sh
+npm run typecheck:test
+```
+
+After changing `wrangler.jsonc`, regenerate `worker-configuration.d.ts`.
+
+```sh
+npm run types
+```
+
+## Configuration
+
+Set under `vars` in `wrangler.jsonc`, then deploy.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TIMEZONE` | `Europe/Stockholm` | IANA timezone that decides where a day starts and ends |
+| `SUMMARY_HOUR` | `21` | Local hour (0-23) of the evening summary |
+| `CLAUDE_MODEL` | `claude-opus-5-6` | Model used for estimates. `claude-sonnet-5-6` costs roughly half |
+| `CLAUDE_EFFORT` | `medium` | `low`, `medium`, `high`, `xhigh` or `max` |
+
+The cron runs every hour in UTC and the Worker checks the local hour, so the summary time holds across daylight saving changes.

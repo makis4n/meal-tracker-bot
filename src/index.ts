@@ -1,0 +1,103 @@
+import { getTargets, mealsForDate, pruneProcessedUpdates, totalsForDate } from "./db";
+import type { AppEnv } from "./env";
+import { createEstimator } from "./estimate";
+import { formatDaySummary } from "./format";
+import { handleUpdate, type Deps } from "./handler";
+import { createTelegramApi, type TelegramUpdate } from "./telegram";
+import { localDate, localHour } from "./time";
+
+const UPDATE_RETENTION_SECONDS = 7 * 24 * 60 * 60;
+
+/** The owner's user id, or null if the secret is missing or not a positive integer. */
+function ownerId(env: AppEnv): number | null {
+  const id = Number(env.ALLOWED_USER_ID);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+async function hasValidSecret(request: Request, secret: string): Promise<boolean> {
+  const header = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
+  if (!header || !secret) return false;
+  // Hashing first gives timingSafeEqual the equal lengths it requires.
+  const hash = (value: string) =>
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  const [given, expected] = await Promise.all([hash(header), hash(secret)]);
+  return crypto.subtle.timingSafeEqual(given, expected);
+}
+
+async function handleWebhook(
+  request: Request,
+  env: AppEnv,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  if (!(await hasValidSecret(request, env.TELEGRAM_WEBHOOK_SECRET))) {
+    return new Response("unauthorized", { status: 401 });
+  }
+
+  let update: TelegramUpdate;
+  try {
+    update = await request.json<TelegramUpdate>();
+  } catch {
+    return new Response("bad request", { status: 400 });
+  }
+
+  const allowedUserId = ownerId(env);
+  if (allowedUserId === null) {
+    console.warn("ALLOWED_USER_ID is not set to a positive integer; only /id will work");
+  }
+  const deps: Deps = {
+    db: env.DB,
+    telegram: createTelegramApi(env.TELEGRAM_BOT_TOKEN),
+    estimator: createEstimator({
+      apiKey: env.ANTHROPIC_API_KEY,
+      model: env.CLAUDE_MODEL,
+      effort: env.CLAUDE_EFFORT,
+    }),
+    // 0 matches no Telegram user.
+    config: { allowedUserId: allowedUserId ?? 0, timeZone: env.TIMEZONE },
+  };
+
+  const work = handleUpdate(update, deps).catch((error: unknown) => {
+    console.error("Update handling failed", error);
+  });
+  // waitUntil work is cancelled 30 s after the response, too short for some Claude calls,
+  // so also await it. waitUntil covers Telegram giving up and disconnecting.
+  ctx.waitUntil(work);
+  await work;
+  return new Response("ok");
+}
+
+async function sendDailySummary(env: AppEnv, now: Date): Promise<void> {
+  const chatId = ownerId(env); // a private chat id equals the user id
+  if (chatId === null || localHour(now, env.TIMEZONE) !== Number(env.SUMMARY_HOUR)) return;
+
+  const today = localDate(Math.floor(now.getTime() / 1000), env.TIMEZONE);
+  const meals = await mealsForDate(env.DB, chatId, today);
+  if (meals.length === 0) return;
+
+  const summary = formatDaySummary(
+    meals,
+    await totalsForDate(env.DB, chatId, today),
+    await getTargets(env.DB, chatId),
+  );
+  await createTelegramApi(env.TELEGRAM_BOT_TOKEN).sendMessage(chatId, summary);
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const { pathname } = new URL(request.url);
+    if (request.method === "GET" && pathname === "/") return new Response("ok");
+    if (request.method === "POST" && pathname === "/telegram/webhook") {
+      return handleWebhook(request, env, ctx);
+    }
+    return new Response("not found", { status: 404 });
+  },
+
+  async scheduled(controller, env) {
+    const now = new Date(controller.scheduledTime);
+    await pruneProcessedUpdates(
+      env.DB,
+      Math.floor(now.getTime() / 1000) - UPDATE_RETENTION_SECONDS,
+    );
+    await sendDailySummary(env, now);
+  },
+} satisfies ExportedHandler<AppEnv>;

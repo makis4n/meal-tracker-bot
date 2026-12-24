@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "meal-tracker-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "meal-tracker",
+      // Replace with the id printed by `npx wrangler d1 create meal-tracker`.
+      "database_id": "REPLACE_WITH_ID_FROM_wrangler_d1_create",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Hourly in UTC on purpose: the code checks the local hour, so the summary time survives daylight saving.
+  "triggers": { "crons": ["0 * * * *"] },
+  "vars": {
+    "TIMEZONE": "Europe/Stockholm",
+    "SUMMARY_HOUR": "21",
+    "CLAUDE_MODEL": "claude-opus-5-6",
+    "CLAUDE_EFFORT": "medium"
+  }
+}

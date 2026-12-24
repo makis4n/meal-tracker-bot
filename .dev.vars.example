@@ -1,0 +1,5 @@
+# Copy to .dev.vars and fill in. .dev.vars is gitignored.
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_WEBHOOK_SECRET=
+ANTHROPIC_API_KEY=
+ALLOWED_USER_ID=

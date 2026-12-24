@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+import { parseCommand } from "../src/commands";
+import { formatEstimateReply, formatTotalsLine, formatWeek } from "../src/format";
+import { addDays, localDate, localHour } from "../src/time";
+import { at } from "./helpers";
+
+const ZONE = "Europe/Stockholm";
+
+describe("localDate", () => {
+  it.each([
+    ["winter, just before midnight", "2026-12-21T22:59:59Z", "2026-12-21"],
+    ["winter, at midnight", "2026-12-21T23:00:00Z", "2026-12-22"],
+    ["summer, just before midnight", "2027-06-21T21:59:59Z", "2027-06-21"],
+    ["summer, at midnight", "2027-06-21T22:00:00Z", "2027-06-22"],
+    ["new year", "2026-12-31T23:00:00Z", "2027-01-01"],
+  ])("gives the Stockholm date in %s", (_label, iso, date) => {
+    expect(localDate(at(iso), ZONE)).toBe(date);
+  });
+});
+
+describe("localHour", () => {
+  it.each([
+    ["midnight", "2026-12-21T23:00:00Z", 0],
+    ["before the clocks go forward", "2027-03-28T00:59:59Z", 1],
+    ["after the clocks go forward", "2027-03-28T01:00:00Z", 3],
+    ["the first 02:00 when clocks go back", "2026-10-25T00:00:00Z", 2],
+    ["the repeated 02:00 when clocks go back", "2026-10-25T01:00:00Z", 2],
+  ])("gives the Stockholm hour at %s", (_label, iso, hour) => {
+    expect(localHour(new Date(iso), ZONE)).toBe(hour);
+  });
+});
+
+describe("addDays", () => {
+  it.each([
+    ["2026-12-31", 1, "2027-01-01"],
+    ["2027-01-01", -1, "2026-12-31"],
+    ["2027-03-01", -1, "2027-02-28"],
+    ["2028-02-28", 1, "2028-02-29"],
+    ["2027-01-03", -6, "2026-12-28"],
+    ["2027-03-27", 1, "2027-03-28"],
+  ])("shifts %s by %i to %s", (date, n, expected) => {
+    expect(addDays(date, n)).toBe(expected);
+  });
+});
+
+describe("parseCommand", () => {
+  it("strips the bot suffix, lowercases the name and splits arguments on any whitespace", () => {
+    expect(parseCommand("  /Goal@MyBot   2200\n150 ")).toEqual({
+      name: "goal",
+      args: ["2200", "150"],
+    });
+  });
+
+  it.each(["", "hello /today", "/", "/@MyBot"])("returns null for %j", (text) => {
+    expect(parseCommand(text)).toBeNull();
+  });
+});
+
+describe("formatTotalsLine", () => {
+  it("shows totals alone without targets, with thousands separators", () => {
+    expect(formatTotalsLine("Today", { calories: 12345.4, protein_g: 80.25 }, null)).toBe(
+      "Today: 12,345 kcal · 80.3 g protein",
+    );
+  });
+
+  it("shows only the target that is set", () => {
+    const totals = { calories: 500, protein_g: 20 };
+
+    expect(formatTotalsLine("Today", totals, { calories: null, protein_g: 150 })).toBe(
+      "Today: 500 kcal · 20 / 150 g protein",
+    );
+  });
+});
+
+describe("formatEstimateReply", () => {
+  const reply = (itemCount: number, note = "") =>
+    formatEstimateReply({
+      meal: {
+        description: "Feast",
+        calories: 2500,
+        protein_g: 90,
+        items: Array.from({ length: itemCount }, (_, i) => ({
+          name: `Item ${i + 1}`,
+          grams: 100,
+          calories: 100,
+          protein_g: 5,
+        })),
+        confidence: "low",
+        note,
+      },
+      dayLabel: "Today",
+      totals: { calories: 3100, protein_g: 120 },
+      targets: { calories: 2200, protein_g: 150 },
+    });
+
+  it("lays out the meal, its items, the confidence and note, and the totals against targets", () => {
+    expect(reply(1, "Portion unclear.")).toBe(
+      [
+        "Feast: 2,500 kcal, 90 g protein",
+        "• Item 1, 100 g: 100 kcal, 5 g",
+        "Confidence: low. Portion unclear.",
+        "",
+        "Today: 3,100 / 2,200 kcal · 120 / 150 g protein",
+        "Reply to this message to correct it.",
+      ].join("\n"),
+    );
+  });
+
+  it("leaves no trailing space when the note is empty", () => {
+    expect(reply(1)).toContain("\nConfidence: low.\n");
+  });
+
+  it("lists all of 12 items", () => {
+    const text = reply(12);
+
+    expect(text).toContain("• Item 12,");
+    expect(text).not.toContain("more");
+  });
+
+  it("lists 11 of 13 items and counts the rest", () => {
+    const text = reply(13);
+
+    expect(text).toContain("• Item 11,");
+    expect(text).not.toContain("• Item 12,");
+    expect(text).toContain("\n…and 2 more\n");
+  });
+});
+
+describe("formatWeek", () => {
+  it("omits the average when no day has meals", () => {
+    expect(formatWeek([{ date: "2026-12-21", totals: null }])).toBe("Mon 21 Dec: –");
+  });
+
+  it("uses the singular for a single logged day", () => {
+    const text = formatWeek([{ date: "2026-12-21", totals: { calories: 1800, protein_g: 100 } }]);
+
+    expect(text).toContain("Average over 1 day: 1,800 kcal, 100 g");
+  });
+});

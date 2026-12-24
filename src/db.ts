@@ -1,0 +1,311 @@
+import type { MealEstimate } from "./estimate";
+
+export interface MealRow {
+  id: number;
+  chat_id: number;
+  local_date: string;
+  logged_at: number;
+  source: "photo" | "text";
+  description: string;
+  calories: number;
+  protein_g: number;
+  confidence: MealEstimate["confidence"];
+  note: string;
+  items_json: string;
+  user_text: string | null;
+}
+
+export type NewMeal = Omit<MealRow, "id">;
+
+export type MealUpdate = Pick<
+  MealRow,
+  "description" | "calories" | "protein_g" | "confidence" | "note" | "items_json"
+>;
+
+export interface Totals {
+  calories: number;
+  protein_g: number;
+  count: number;
+}
+
+export interface Targets {
+  calories: number | null;
+  protein_g: number | null;
+}
+
+/**
+ * Convert a stored meal back to the estimate shape.
+ *
+ * @param row Stored meal.
+ * @returns The estimate, with `is_meal` true.
+ * @throws SyntaxError if `items_json` is not valid JSON.
+ */
+export function rowToEstimate(row: MealRow): MealEstimate {
+  return {
+    is_meal: true,
+    description: row.description,
+    items: JSON.parse(row.items_json) as MealEstimate["items"],
+    confidence: row.confidence,
+    note: row.note,
+  };
+}
+
+/**
+ * Record a Telegram update as handled.
+ *
+ * @param db Database.
+ * @param updateId Telegram update id.
+ * @param receivedAt Unix seconds.
+ * @returns False if the update had already been claimed.
+ */
+export async function claimUpdate(
+  db: D1Database,
+  updateId: number,
+  receivedAt: number,
+): Promise<boolean> {
+  const result = await db
+    .prepare("INSERT OR IGNORE INTO processed_updates (update_id, received_at) VALUES (?, ?)")
+    .bind(updateId, receivedAt)
+    .run();
+  return result.meta.changes === 1;
+}
+
+/**
+ * Delete old idempotency records.
+ *
+ * @param db Database.
+ * @param olderThanUnix Records received before this time are removed.
+ */
+export async function pruneProcessedUpdates(db: D1Database, olderThanUnix: number): Promise<void> {
+  await db.prepare("DELETE FROM processed_updates WHERE received_at < ?").bind(olderThanUnix).run();
+}
+
+/**
+ * Store a meal.
+ *
+ * @param db Database.
+ * @param meal Meal to insert.
+ * @returns The new meal's id.
+ */
+export async function insertMeal(db: D1Database, meal: NewMeal): Promise<number> {
+  const result = await db
+    .prepare(
+      `INSERT INTO meals (chat_id, local_date, logged_at, source, description, calories,
+         protein_g, confidence, note, items_json, user_text)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      meal.chat_id,
+      meal.local_date,
+      meal.logged_at,
+      meal.source,
+      meal.description,
+      meal.calories,
+      meal.protein_g,
+      meal.confidence,
+      meal.note,
+      meal.items_json,
+      meal.user_text,
+    )
+    .run();
+  return result.meta.last_row_id;
+}
+
+/**
+ * Replace a meal's estimate, leaving its date, source and user text as they were.
+ *
+ * @param db Database.
+ * @param id Meal id.
+ * @param meal New estimate values.
+ */
+export async function updateMeal(db: D1Database, id: number, meal: MealUpdate): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE meals SET description = ?, calories = ?, protein_g = ?, confidence = ?, note = ?,
+         items_json = ? WHERE id = ?`,
+    )
+    .bind(
+      meal.description,
+      meal.calories,
+      meal.protein_g,
+      meal.confidence,
+      meal.note,
+      meal.items_json,
+      id,
+    )
+    .run();
+}
+
+/**
+ * Load one meal.
+ *
+ * @param db Database.
+ * @param id Meal id.
+ * @returns The meal, or null if there is none.
+ */
+export async function getMeal(db: D1Database, id: number): Promise<MealRow | null> {
+  return db.prepare("SELECT * FROM meals WHERE id = ?").bind(id).first<MealRow>();
+}
+
+/**
+ * Tie a Telegram message to a meal. An existing link for the message is kept.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param messageId Message id within the chat.
+ * @param mealId Meal id.
+ */
+export async function linkMessage(
+  db: D1Database,
+  chatId: number,
+  messageId: number,
+  mealId: number,
+): Promise<void> {
+  await db
+    .prepare("INSERT OR IGNORE INTO meal_messages (chat_id, message_id, meal_id) VALUES (?, ?, ?)")
+    .bind(chatId, messageId, mealId)
+    .run();
+}
+
+/**
+ * Find the meal a Telegram message is tied to.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param messageId Message id within the chat.
+ * @returns The meal id, or null if the message is not linked.
+ */
+export async function findMealByMessage(
+  db: D1Database,
+  chatId: number,
+  messageId: number,
+): Promise<number | null> {
+  const row = await db
+    .prepare("SELECT meal_id FROM meal_messages WHERE chat_id = ? AND message_id = ?")
+    .bind(chatId, messageId)
+    .first<{ meal_id: number }>();
+  return row?.meal_id ?? null;
+}
+
+/**
+ * Delete the most recently logged meal of a chat, with its message links.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The deleted meal, or null if the chat has none.
+ */
+export async function deleteLatestMeal(db: D1Database, chatId: number): Promise<MealRow | null> {
+  const meal = await db
+    .prepare("SELECT * FROM meals WHERE chat_id = ? ORDER BY id DESC LIMIT 1")
+    .bind(chatId)
+    .first<MealRow>();
+  if (!meal) return null;
+  await db.batch([
+    db.prepare("DELETE FROM meal_messages WHERE meal_id = ?").bind(meal.id),
+    db.prepare("DELETE FROM meals WHERE id = ?").bind(meal.id),
+  ]);
+  return meal;
+}
+
+/**
+ * List a day's meals in the order they were eaten.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param date Local date, YYYY-MM-DD.
+ * @returns The meals.
+ */
+export async function mealsForDate(
+  db: D1Database,
+  chatId: number,
+  date: string,
+): Promise<MealRow[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM meals WHERE chat_id = ? AND local_date = ? ORDER BY logged_at, id")
+    .bind(chatId, date)
+    .all<MealRow>();
+  return results;
+}
+
+/**
+ * Sum a day's meals.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param date Local date, YYYY-MM-DD.
+ * @returns Totals, all zero for a day without meals.
+ */
+export async function totalsForDate(db: D1Database, chatId: number, date: string): Promise<Totals> {
+  const row = await db
+    .prepare(
+      `SELECT COALESCE(SUM(calories), 0) AS calories, COALESCE(SUM(protein_g), 0) AS protein_g,
+         COUNT(*) AS count FROM meals WHERE chat_id = ? AND local_date = ?`,
+    )
+    .bind(chatId, date)
+    .first<Totals>();
+  return row ?? { calories: 0, protein_g: 0, count: 0 };
+}
+
+/**
+ * Sum meals per day over a date range.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param fromDate First local date, inclusive.
+ * @param toDate Last local date, inclusive.
+ * @returns One entry per day that has meals, oldest first.
+ */
+export async function totalsByDate(
+  db: D1Database,
+  chatId: number,
+  fromDate: string,
+  toDate: string,
+): Promise<(Totals & { local_date: string })[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT local_date, SUM(calories) AS calories, SUM(protein_g) AS protein_g, COUNT(*) AS count
+       FROM meals WHERE chat_id = ? AND local_date BETWEEN ? AND ?
+       GROUP BY local_date ORDER BY local_date`,
+    )
+    .bind(chatId, fromDate, toDate)
+    .all<Totals & { local_date: string }>();
+  return results;
+}
+
+/**
+ * Load a chat's daily targets.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The targets, or null if none were set.
+ */
+export async function getTargets(db: D1Database, chatId: number): Promise<Targets | null> {
+  return db
+    .prepare("SELECT calories, protein_g FROM targets WHERE chat_id = ?")
+    .bind(chatId)
+    .first<Targets>();
+}
+
+/**
+ * Set or replace a chat's daily targets.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param calories Daily kcal target.
+ * @param proteinG Daily protein target in grams.
+ */
+export async function setTargets(
+  db: D1Database,
+  chatId: number,
+  calories: number,
+  proteinG: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO targets (chat_id, calories, protein_g) VALUES (?, ?, ?)
+       ON CONFLICT (chat_id) DO UPDATE SET calories = excluded.calories,
+         protein_g = excluded.protein_g`,
+    )
+    .bind(chatId, calories, proteinG)
+    .run();
+}

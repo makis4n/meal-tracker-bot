@@ -1,0 +1,146 @@
+import type { Targets } from "./db";
+import type { MealEstimate } from "./estimate";
+
+interface Macros {
+  calories: number;
+  protein_g: number;
+}
+
+interface NamedMeal extends Macros {
+  description: string;
+}
+
+const MAX_ITEM_LINES = 12;
+
+const kcal = (value: number) => Math.round(value).toLocaleString("en-US");
+const grams = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
+
+/**
+ * Human label for a calendar date.
+ *
+ * @param date Date as YYYY-MM-DD.
+ * @returns For example "Mon 21 Dec".
+ */
+export function formatDateLabel(date: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  }).formatToParts(new Date(`${date}T00:00:00Z`));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value;
+  return `${part("weekday")} ${part("day")} ${part("month")}`;
+}
+
+/**
+ * A day's totals, against targets where set.
+ *
+ * @param label "Today" or a date label.
+ * @param totals The day's totals.
+ * @param targets Daily targets, or null.
+ * @returns One line of text.
+ */
+export function formatTotalsLine(label: string, totals: Macros, targets: Targets | null): string {
+  const calorieTarget = targets?.calories == null ? "" : ` / ${kcal(targets.calories)}`;
+  const proteinTarget = targets?.protein_g == null ? "" : ` / ${grams(targets.protein_g)}`;
+  return `${label}: ${kcal(totals.calories)}${calorieTarget} kcal · ${grams(totals.protein_g)}${proteinTarget} g protein`;
+}
+
+/**
+ * Reply for a logged or corrected meal.
+ *
+ * @param input.meal The estimate with its summed totals.
+ * @param input.dayLabel "Today" or the meal's date label.
+ * @param input.totals Totals for the meal's date.
+ * @param input.targets Daily targets, or null.
+ * @returns The message text.
+ */
+export function formatEstimateReply(input: {
+  meal: Macros & Pick<MealEstimate, "description" | "items" | "confidence" | "note">;
+  dayLabel: string;
+  totals: Macros;
+  targets: Targets | null;
+}): string {
+  const { meal } = input;
+  const shown =
+    meal.items.length > MAX_ITEM_LINES ? meal.items.slice(0, MAX_ITEM_LINES - 1) : meal.items;
+  const hidden = meal.items.length - shown.length;
+  return [
+    `${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`,
+    ...shown.map(
+      (item) =>
+        `• ${item.name}, ${grams(item.grams)} g: ${kcal(item.calories)} kcal, ${grams(item.protein_g)} g`,
+    ),
+    ...(hidden > 0 ? [`…and ${hidden} more`] : []),
+    [`Confidence: ${meal.confidence}.`, meal.note].filter(Boolean).join(" "),
+    "",
+    formatTotalsLine(input.dayLabel, input.totals, input.targets),
+    "Reply to this message to correct it.",
+  ].join("\n");
+}
+
+/**
+ * Today's meals and totals, used by /today and the evening summary.
+ *
+ * @param meals Today's meals in order.
+ * @param totals Today's totals.
+ * @param targets Daily targets, or null.
+ * @returns The message text.
+ */
+export function formatDaySummary(
+  meals: NamedMeal[],
+  totals: Macros,
+  targets: Targets | null,
+): string {
+  const lines = meals.map(
+    (meal) => `• ${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g`,
+  );
+  return [
+    ...(lines.length > 0 ? lines : ["Nothing logged today."]),
+    "",
+    formatTotalsLine("Today", totals, targets),
+  ].join("\n");
+}
+
+/**
+ * Per-day overview with the average over days that have meals.
+ *
+ * @param days Days oldest first; `totals` is null for a day without meals.
+ * @returns The message text.
+ */
+export function formatWeek(days: { date: string; totals: Macros | null }[]): string {
+  const lines = days.map(({ date, totals }) => {
+    const value = totals ? `${kcal(totals.calories)} kcal, ${grams(totals.protein_g)} g` : "–";
+    return `${formatDateLabel(date)}: ${value}`;
+  });
+  const logged = days.flatMap((day) => (day.totals ? [day.totals] : []));
+  if (logged.length > 0) {
+    const average = (pick: (totals: Macros) => number) =>
+      logged.reduce((sum, totals) => sum + pick(totals), 0) / logged.length;
+    lines.push(
+      "",
+      `Average over ${logged.length} ${logged.length === 1 ? "day" : "days"}: ${kcal(average((t) => t.calories))} kcal, ${grams(average((t) => t.protein_g))} g`,
+    );
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Text for /start and /help.
+ *
+ * @returns The message text.
+ */
+export function helpText(): string {
+  return [
+    "Send a photo of a meal (a caption helps), or describe what you ate, and I'll log its calories and protein.",
+    "Reply to an estimate to correct it.",
+    "",
+    "/today - today's meals and totals",
+    "/week - the last 7 days",
+    "/undo - remove the last logged meal",
+    "/goal - show your daily targets",
+    "/goal <kcal> <protein> - set your daily targets",
+    "/id - show your Telegram user ID",
+    "/help - show this message",
+  ].join("\n");
+}

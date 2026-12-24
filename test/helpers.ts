@@ -1,0 +1,155 @@
+import { env } from "cloudflare:workers";
+import type { MealRow } from "../src/db";
+import type { Estimator, MealEstimate } from "../src/estimate";
+import { handleUpdate, type Deps } from "../src/handler";
+import type { TelegramApi, TelegramMessage, TelegramUpdate } from "../src/telegram";
+
+export const OWNER = 4242;
+export const STRANGER = 999;
+
+/** Unix seconds of an ISO instant. */
+export const at = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+/** Monday 21 December 2026, 12:00 in Stockholm. */
+export const NOON = at("2026-12-21T11:00:00Z");
+
+export class FakeTelegram implements TelegramApi {
+  sent: { chatId: number; text: string; replyTo: number | undefined; messageId: number }[] = [];
+  actions: number[] = [];
+  downloads: string[] = [];
+  downloadError: Error | null = null;
+  sendError: Error | null = null;
+  private nextMessageId = 1000;
+
+  async sendMessage(chatId: number, text: string, opts?: { replyToMessageId?: number }) {
+    if (this.sendError) throw this.sendError;
+    const messageId = this.nextMessageId++;
+    this.sent.push({ chatId, text, replyTo: opts?.replyToMessageId, messageId });
+    return { message_id: messageId };
+  }
+
+  async sendChatAction(chatId: number) {
+    this.actions.push(chatId);
+  }
+
+  async downloadFile(fileId: string) {
+    this.downloads.push(fileId);
+    if (this.downloadError) throw this.downloadError;
+    return { bytes: new Uint8Array([1, 2, 3]).buffer, mediaType: "image/png" };
+  }
+
+  get lastText(): string {
+    return this.sent.at(-1)?.text ?? "";
+  }
+}
+
+/** Answers each call with the next scripted result; an Error is thrown. */
+export class FakeEstimator implements Estimator {
+  estimates: Parameters<Estimator["estimate"]>[0][] = [];
+  revisions: { previous: MealEstimate; correction: string }[] = [];
+  private script: (MealEstimate | Error)[] = [];
+
+  willReturn(...results: (MealEstimate | Error)[]) {
+    this.script.push(...results);
+  }
+
+  async estimate(input: Parameters<Estimator["estimate"]>[0]) {
+    this.estimates.push(input);
+    return this.next();
+  }
+
+  async revise(previous: MealEstimate, correction: string) {
+    this.revisions.push({ previous, correction });
+    return this.next();
+  }
+
+  private next(): MealEstimate {
+    const result = this.script.shift();
+    if (!result) throw new Error("FakeEstimator has no scripted result left");
+    if (result instanceof Error) throw result;
+    return result;
+  }
+}
+
+/** A one-item estimate. */
+export function estimateOf(
+  description: string,
+  calories: number,
+  protein_g: number,
+): MealEstimate {
+  return {
+    is_meal: true,
+    description,
+    items: [{ name: description, grams: 100, calories, protein_g }],
+    confidence: "medium",
+    note: "",
+  };
+}
+
+export const notAMeal: MealEstimate = {
+  is_meal: false,
+  description: "",
+  items: [],
+  confidence: "low",
+  note: "",
+};
+
+/** A bot wired to the real test database and fake Telegram and Claude. */
+export function createBot() {
+  const telegram = new FakeTelegram();
+  const estimator = new FakeEstimator();
+  const deps: Deps = {
+    db: env.DB,
+    telegram,
+    estimator,
+    config: { allowedUserId: OWNER, timeZone: "Europe/Stockholm" },
+  };
+  let nextId = 1;
+
+  /** Deliver a message from the owner's private chat unless `fields` says otherwise. */
+  async function send(fields: Partial<TelegramMessage>): Promise<TelegramUpdate> {
+    const id = nextId++;
+    const update: TelegramUpdate = {
+      update_id: id,
+      message: {
+        message_id: id,
+        from: { id: OWNER },
+        chat: { id: OWNER, type: "private" },
+        date: NOON,
+        ...fields,
+      },
+    };
+    await handleUpdate(update, deps);
+    return update;
+  }
+
+  /** `reply_to_message` for a reply to the message with this id. */
+  const replyTo = (messageId: number): TelegramMessage => ({
+    message_id: messageId,
+    chat: { id: OWNER, type: "private" },
+    date: NOON,
+  });
+
+  return { telegram, estimator, deps, send, replyTo };
+}
+
+export async function rows<T = Record<string, unknown>>(sql: string): Promise<T[]> {
+  return (await env.DB.prepare(sql).all<T>()).results;
+}
+
+export const meals = () => rows<MealRow>("SELECT * FROM meals ORDER BY id");
+
+export const links = () =>
+  rows<{ message_id: number; meal_id: number }>(
+    "SELECT message_id, meal_id FROM meal_messages ORDER BY message_id",
+  );
+
+export async function rowCounts() {
+  const counts: Record<string, number> = {};
+  for (const table of ["meals", "meal_messages", "targets", "processed_updates"]) {
+    const [row] = await rows<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`);
+    counts[table] = row?.n ?? -1;
+  }
+  return counts;
+}
+
+export const NOTHING_STORED = { meals: 0, meal_messages: 0, targets: 0, processed_updates: 0 };
