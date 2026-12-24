@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normaliseMealName, parseCommand } from "../src/commands";
+import { normaliseMealName, parseCommand, parseMealNumber } from "../src/commands";
 import { formatEstimateReply, formatTotalsLine, formatWeek } from "../src/format";
 import {
   addDays,
@@ -69,14 +69,31 @@ describe("normaliseMealName", () => {
     ["  Chicken \t  RICE\n", "chicken rice"],
     ["ÄGG och Ål", "ägg och ål"],
     ["a/b", "a/b"],
+    ["oats 2", "oats 2"],
+    ["2 eggs", "2 eggs"],
     ["a".repeat(40), "a".repeat(40)],
     [`  ${"a".repeat(40)}  `, "a".repeat(40)],
   ])("normalises %j to %j", (text, name) => {
     expect(normaliseMealName(text)).toBe(name);
   });
 
-  it.each(["", "   ", "a".repeat(41), "/oats", "  /oats"])("rejects %j", (text) => {
+  it.each(["", "   ", "a".repeat(41), "/oats", "  /oats", "2", " 007 "])("rejects %j", (text) => {
     expect(normaliseMealName(text)).toBeNull();
+  });
+});
+
+describe("parseMealNumber", () => {
+  it.each([
+    ["1", 1],
+    [" 12 ", 12],
+    ["007", 7],
+    ["9999", 9999],
+  ])("parses %j as %i", (text, number) => {
+    expect(parseMealNumber(text)).toBe(number);
+  });
+
+  it.each(["0", "000", "10000", "-1", "1.5", "2a", "two", ""])("rejects %j", (text) => {
+    expect(parseMealNumber(text)).toBeNull();
   });
 });
 

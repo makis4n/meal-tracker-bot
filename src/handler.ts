@@ -1,4 +1,4 @@
-import { normaliseMealName, parseCommand } from "./commands";
+import { normaliseMealName, parseCommand, parseMealNumber } from "./commands";
 import * as store from "./db";
 import { EstimateError, type Estimator, type MealEstimate } from "./estimate";
 import {
@@ -42,8 +42,8 @@ const SUMMARY_USAGE =
   "Usage: /summary 2030 sets the time (24-hour clock). /summary alone turns it off or on.";
 const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
 const SAVE_USAGE =
-  "Usage: /save <name> (up to 40 characters), as a reply to an estimate or right after logging a meal.";
-const FORGET_USAGE = "Usage: /forget <name>";
+  "Usage: /save <name> (up to 40 characters, not just a number), as a reply to an estimate or right after logging a meal.";
+const FORGET_USAGE = "Usage: /forget <number or name>";
 
 /**
  * Handle one Telegram update.
@@ -88,7 +88,12 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
     if (!message.reply_to_message) {
       // Before the follow-up check, so a saved name sent right after a meal is not a correction.
       const name = normaliseMealName(message.text);
-      const saved = name === null ? null : await store.getSavedMeal(deps.db, chatId, name);
+      let saved = name === null ? null : await store.getSavedMeal(deps.db, chatId, name);
+      // Only existing numbers are special: a correction such as a weight still reaches the model.
+      const number = parseMealNumber(message.text);
+      if (!saved && number !== null) {
+        saved = await store.getSavedMealByNumber(deps.db, chatId, number);
+      }
       if (saved) {
         await logSaved(saved, message.text, message, deps);
         return;
@@ -189,15 +194,27 @@ async function handleCommand(
           return;
         }
       }
-      const replaced = await store.saveMeal(db, chatId, name, meal, message.date);
-      await send(formatSavedReply(name, meal, replaced));
+      const { replaced, number } = await store.saveMeal(db, chatId, name, meal, message.date);
+      await send(formatSavedReply(name, meal, replaced, number));
       return;
     }
     case "meals":
       await send(formatSavedMeals(await store.listSavedMeals(db, chatId)));
       return;
     case "forget": {
-      const name = normaliseMealName(command.args.join(" "));
+      const arg = command.args.join(" ");
+      const number = parseMealNumber(arg);
+      let name: string | null;
+      if (number === null) {
+        name = normaliseMealName(arg);
+      } else {
+        const saved = await store.getSavedMealByNumber(db, chatId, number);
+        if (!saved) {
+          await send(`No saved meal number ${number}. Send /meals for the list.`);
+          return;
+        }
+        name = saved.name;
+      }
       if (name === null) {
         await send(FORGET_USAGE);
         return;

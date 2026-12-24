@@ -19,10 +19,23 @@ const MAX_MEAL_NAME_LENGTH = 40;
  *
  * @param text Name as typed.
  * @returns The name trimmed, lower-cased and single-spaced, or null if it is empty,
- *   longer than 40 characters or starts with a slash.
+ *   longer than 40 characters, starts with a slash or is only digits (a bare number
+ *   means the saved meal with that number).
  */
 export function normaliseMealName(text: string): string | null {
   const name = text.trim().toLowerCase().replace(/\s+/g, " ");
   if (!name || name.length > MAX_MEAL_NAME_LENGTH || name.startsWith("/")) return null;
-  return name;
+  return /^\d+$/.test(name) ? null : name;
+}
+
+/**
+ * Parse the number of a saved meal.
+ *
+ * @param text Text as typed.
+ * @returns The number if the trimmed text is 1 to 4 digits and above 0, otherwise null.
+ */
+export function parseMealNumber(text: string): number | null {
+  const digits = text.trim();
+  if (!/^\d{1,4}$/.test(digits)) return null;
+  return Number(digits) || null;
 }

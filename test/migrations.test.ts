@@ -1,0 +1,40 @@
+import { applyD1Migrations, reset } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+import { rows } from "./helpers";
+
+const insert = (chatId: number, name: string, number?: number) =>
+  env.DB.prepare(
+    `INSERT INTO saved_meals (chat_id, name, description, calories, protein_g, confidence,
+       items_json, created_at${number === undefined ? "" : ", number"})
+     VALUES (?, ?, 'Meal', 100, 5, 'medium', '[]', 0${number === undefined ? "" : `, ${number}`})`,
+  )
+    .bind(chatId, name)
+    .run();
+
+describe("0004_saved_meal_numbers", () => {
+  it("numbers existing meals per chat in name order and keeps numbers unique in a chat", async () => {
+    const split = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0004_"));
+    expect(split).toBeGreaterThan(0);
+    await reset();
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split));
+    await insert(1, "soup");
+    await insert(2, "toast");
+    await insert(1, "apple");
+    await insert(1, "oats");
+    await insert(2, "eggs");
+
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+    expect(
+      await rows("SELECT chat_id, name, number FROM saved_meals ORDER BY chat_id, number"),
+    ).toEqual([
+      { chat_id: 1, name: "apple", number: 1 },
+      { chat_id: 1, name: "oats", number: 2 },
+      { chat_id: 1, name: "soup", number: 3 },
+      { chat_id: 2, name: "eggs", number: 1 },
+      { chat_id: 2, name: "toast", number: 2 },
+    ]);
+    await expect(insert(1, "bread", 2)).rejects.toThrow(/UNIQUE constraint failed/);
+  });
+});

@@ -517,6 +517,170 @@ describe("logging a saved meal by name", () => {
   });
 });
 
+describe("logging a saved meal by number", () => {
+  /** "oats" saved as number 1 and "soup" as number 2, both from meals logged at noon. */
+  async function withSaved() {
+    const bot = createBot();
+    bot.estimator.willReturn(estimateOf("Oats with whey", 420, 34.5));
+    await bot.send({ photo });
+    await bot.send({ text: "/save oats" });
+    bot.estimator.willReturn(estimateOf("Tomato soup", 250, 8));
+    await bot.send({ photo });
+    await bot.send({ text: "/save soup" });
+    return bot;
+  }
+
+  const LATER = at("2026-12-21T14:00:00Z");
+
+  it("logs a new meal with the saved values of that number and what was typed", async () => {
+    const { send } = await withSaved();
+
+    await send({ text: "2", date: LATER });
+
+    const [, soup, copy] = await meals();
+    expect(await meals()).toHaveLength(3);
+    expect(copy).toMatchObject({
+      description: "Tomato soup",
+      calories: 250,
+      protein_g: 8,
+      confidence: soup!.confidence,
+      note: soup!.note,
+      items_json: soup!.items_json,
+      source: "text",
+      user_text: "2",
+      logged_at: LATER,
+    });
+  });
+
+  it("uses neither the estimator nor the typing indicator", async () => {
+    const { send, estimator, telegram } = await withSaved();
+    const actions = telegram.actions.length;
+
+    await send({ text: "2", date: LATER });
+
+    expect(estimator.estimates).toHaveLength(2);
+    expect(estimator.revisions).toEqual([]);
+    expect(estimator.interpretations).toEqual([]);
+    expect(telegram.actions).toHaveLength(actions);
+  });
+
+  it("replies with the usual estimate and the day's totals", async () => {
+    const { send, telegram } = await withSaved();
+
+    await send({ text: "2", date: LATER });
+
+    expect(telegram.sent.at(-1)).toMatchObject({
+      replyTo: 5,
+      text: [
+        "Tomato soup: 250 kcal, 8 g protein",
+        "• Tomato soup, 100 g: 250 kcal, 8 g",
+        "Confidence: medium.",
+        "",
+        "Today: 920 kcal · 50.5 g protein",
+        "Reply to this message to correct it.",
+      ].join("\n"),
+    });
+  });
+
+  it("links the owner's message and the reply to the new meal", async () => {
+    const { send, telegram } = await withSaved();
+
+    await send({ text: "2", date: LATER });
+
+    const copy = (await meals())[2]!;
+    expect((await links()).filter((l) => l.meal_id === copy.id).map((l) => l.message_id)).toEqual([
+      5,
+      telegram.sent.at(-1)!.messageId,
+    ]);
+  });
+
+  it.each([" 2 ", "002"])("accepts the number typed as %j", async (text) => {
+    const { send } = await withSaved();
+
+    await send({ text, date: LATER });
+
+    expect((await meals())[2]).toMatchObject({ description: "Tomato soup", user_text: text });
+  });
+
+  it("logs the same meal by its name as by its number", async () => {
+    const { send } = await withSaved();
+
+    await send({ text: "soup", date: LATER });
+    await send({ text: "2", date: LATER });
+
+    const [, , byName, byNumber] = await meals();
+    const { id: _a, user_text: _b, ...named } = byName!;
+    const { id: _c, user_text: _d, ...numbered } = byNumber!;
+    expect(numbered).toEqual(named);
+  });
+
+  it("logs a new meal, not a correction, within an hour of another meal", async () => {
+    const { send, estimator } = await withSaved();
+
+    await send({ text: "1", date: at("2026-12-21T11:01:00Z") });
+
+    expect(estimator.interpretations).toEqual([]);
+    expect((await meals()).map((m) => m.description)).toEqual([
+      "Oats with whey",
+      "Tomato soup",
+      "Oats with whey",
+    ]);
+  });
+
+  it("treats a number sent as a reply as a correction of that meal", async () => {
+    const { send, replyTo, estimator } = await withSaved();
+    estimator.willReturn(estimateOf("Two bowls of oats", 840, 69));
+
+    await send({ text: "2", reply_to_message: replyTo(1000) });
+
+    expect(estimator.revisions).toMatchObject([{ correction: "2" }]);
+    expect((await meals()).map((m) => m.description)).toEqual([
+      "Two bowls of oats",
+      "Tomato soup",
+    ]);
+  });
+});
+
+describe.each([
+  ["matching no saved meal", true, "3"],
+  ["of zero", true, "0"],
+  ["of five digits", true, "10000"],
+  ["with no saved meals at all", false, "1"],
+])("a bare number %s", (_label, hasSaved, text) => {
+  /** One meal logged at noon, saved as number 1 and 2 if `hasSaved`. */
+  async function withMeal() {
+    const bot = createBot();
+    bot.estimator.willReturn(estimateOf("Oats", 350, 12));
+    await bot.send({ photo });
+    if (hasSaved) {
+      await bot.send({ text: "/save oats" });
+      await bot.send({ text: "/save porridge" });
+    }
+    return bot;
+  }
+
+  it("is interpreted as a follow-up shortly after a meal", async () => {
+    const { send, estimator } = await withMeal();
+    estimator.willInterpret({ target: "previous_meal", estimate: estimateOf("Oats", 500, 18) });
+
+    await send({ text, date: at("2026-12-21T11:05:00Z") });
+
+    expect(estimator.interpretations).toMatchObject([{ text }]);
+    expect(await meals()).toMatchObject([{ calories: 500 }]);
+  });
+
+  it("is estimated as text when no meal is recent", async () => {
+    const { send, estimator } = await withMeal();
+    estimator.willReturn(estimateOf("Something", 100, 1));
+
+    await send({ text, date: at("2026-12-21T14:00:00Z") });
+
+    expect(estimator.estimates.at(-1)).toEqual({ text });
+    expect(estimator.interpretations).toEqual([]);
+    expect(await meals()).toHaveLength(2);
+  });
+});
+
 describe("access control", () => {
   it.each([
     ["another user", { from: { id: STRANGER }, chat: { id: STRANGER, type: "private" } }],

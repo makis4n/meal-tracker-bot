@@ -112,10 +112,16 @@ export function formatDaySummary(
  * @param name The saved name.
  * @param meal The saved values.
  * @param replaced Whether a saved meal with that name already existed.
+ * @param number The saved meal's number.
  * @returns The message text.
  */
-export function formatSavedReply(name: string, meal: NamedMeal, replaced: boolean): string {
-  return `${replaced ? "Replaced" : "Saved"} "${name}": ${meal.description}, ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein. Send "${name}" to log it again.`;
+export function formatSavedReply(
+  name: string,
+  meal: NamedMeal,
+  replaced: boolean,
+  number: number,
+): string {
+  return `${replaced ? "Replaced" : "Saved"} "${name}" as number ${number}: ${meal.description}, ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein. Send ${number} or "${name}" to log it again.`;
 }
 
 /**
@@ -124,16 +130,18 @@ export function formatSavedReply(name: string, meal: NamedMeal, replaced: boolea
  * @param meals Saved meals in display order.
  * @returns The message text.
  */
-export function formatSavedMeals(meals: (Macros & { name: string })[]): string {
+export function formatSavedMeals(
+  meals: (Macros & { name: string; number: number })[],
+): string {
   if (meals.length === 0) {
     return "No saved meals yet. Reply to an estimate with /save <name> to save one.";
   }
   return [
     ...meals.map(
-      (meal) => `• ${meal.name}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`,
+      (meal) => `${meal.number}. ${meal.name}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`,
     ),
     "",
-    "Send a name to log it. /forget <name> removes one.",
+    "Send a number or a name to log it. /forget <number or name> removes one.",
   ].join("\n");
 }
 
@@ -169,14 +177,14 @@ export function helpText(): string {
   return [
     "Send a photo of a meal (a caption helps), or describe what you ate, and I'll log its calories and protein.",
     "To correct an estimate, send the correction right after it, or reply to it at any time.",
-    "Send the name of a saved meal to log it again.",
+    "Send the number or name of a saved meal to log it again.",
     "",
     "/today - today's meals and totals",
     "/week - the last 7 days",
     "/undo - remove the last logged meal",
     "/save <name> - save the last meal, or the one you reply to, for reuse",
-    "/meals - list your saved meals",
-    "/forget <name> - delete a saved meal",
+    "/meals - list your saved meals with their numbers",
+    "/forget <number or name> - delete a saved meal",
     "/goal - show your daily targets",
     "/goal <kcal> <protein> - set your daily targets",
     "/summary - turn the daily summary off or on",

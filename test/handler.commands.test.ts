@@ -1,4 +1,6 @@
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { saveMeal } from "../src/db";
 import {
   at,
   createBot,
@@ -6,6 +8,7 @@ import {
   links,
   meals,
   NOTHING_STORED,
+  OWNER,
   rowCounts,
   rows,
   savedMeals,
@@ -14,6 +17,16 @@ import {
 
 const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
 const targets = () => rows("SELECT calories, protein_g FROM targets");
+
+/** Values for a saved meal written straight to the database. */
+const SEEDED = {
+  description: "Seeded",
+  calories: 100,
+  protein_g: 5,
+  confidence: "medium" as const,
+  note: "",
+  items_json: "[]",
+};
 
 /** Log one meal on the given instant. Sent as a photo, which is always a new meal. */
 async function log(
@@ -271,7 +284,7 @@ describe("/summary", () => {
 
 describe("/save", () => {
   const USAGE =
-    "Usage: /save <name> (up to 40 characters), as a reply to an estimate or right after logging a meal.";
+    "Usage: /save <name> (up to 40 characters, not just a number), as a reply to an estimate or right after logging a meal.";
 
   /** Two logged meals: oats (messages 1 and 1000), then a newer lunch. */
   async function withTwoMeals() {
@@ -289,7 +302,7 @@ describe("/save", () => {
     await bot.send({ text: "/save oats" });
 
     expect(bot.telegram.lastText).toBe(
-      'Saved "oats": Porridge with whey, 1,250 kcal, 32.5 g protein. Send "oats" to log it again.',
+      'Saved "oats" as number 1: Porridge with whey, 1,250 kcal, 32.5 g protein. Send 1 or "oats" to log it again.',
     );
     const latest = (await meals())[1]!;
     expect(await savedMeals()).toMatchObject([
@@ -343,11 +356,62 @@ describe("/save", () => {
     await bot.send({ text: "/save OATS" });
 
     expect(bot.telegram.lastText).toBe(
-      'Replaced "oats": Oats with banana, 450 kcal, 14 g protein. Send "oats" to log it again.',
+      'Replaced "oats" as number 1: Oats with banana, 450 kcal, 14 g protein. Send 1 or "oats" to log it again.',
     );
     expect(await savedMeals()).toMatchObject([
       { name: "oats", description: "Oats with banana", calories: 450, protein_g: 14 },
     ]);
+  });
+
+  it("numbers saved meals in save order, not name order, and says the number", async () => {
+    const { send, telegram } = await withTwoMeals();
+
+    await send({ text: "/save soup" });
+    await send({ text: "/save oats" });
+
+    expect(telegram.lastText).toBe(
+      'Saved "oats" as number 2: Lunch, 600 kcal, 30 g protein. Send 2 or "oats" to log it again.',
+    );
+    expect(await savedMeals()).toMatchObject([
+      { name: "oats", number: 2 },
+      { name: "soup", number: 1 },
+    ]);
+  });
+
+  it("keeps every number when an existing saved meal is replaced", async () => {
+    const { send, telegram } = await withTwoMeals();
+    await send({ text: "/save oats" });
+    await send({ text: "/save soup" });
+
+    await send({ text: "/save oats" });
+
+    expect(telegram.lastText).toMatch(/^Replaced "oats" as number 1:/);
+    expect(await savedMeals()).toMatchObject([
+      { name: "oats", number: 1 },
+      { name: "soup", number: 2 },
+    ]);
+  });
+
+  it("reuses the number of a forgotten meal when it was the highest", async () => {
+    const { send } = await withTwoMeals();
+    await send({ text: "/save oats" });
+    await send({ text: "/save soup" });
+    await send({ text: "/forget soup" });
+
+    await send({ text: "/save bread" });
+
+    expect(await savedMeals()).toMatchObject([
+      { name: "bread", number: 2 },
+      { name: "oats", number: 1 },
+    ]);
+  });
+
+  it("accepts a name that only contains digits among other words", async () => {
+    const { send } = await withTwoMeals();
+
+    await send({ text: "/save oats 2" });
+
+    expect(await savedMeals()).toMatchObject([{ name: "oats 2", number: 1 }]);
   });
 
   it("normalises the case and spacing of a multi-word name", async () => {
@@ -370,6 +434,7 @@ describe("/save", () => {
     ["no name", "/save"],
     ["a name of 41 characters", `/save ${"a".repeat(41)}`],
     ["a name starting with a slash", "/save /oats"],
+    ["a name that is only digits", "/save 2"],
   ])("answers %s with the usage line and saves nothing", async (_label, text) => {
     const { send, telegram } = await withTwoMeals();
 
@@ -393,7 +458,7 @@ describe("/save", () => {
 });
 
 describe("/meals", () => {
-  const HINT = "Send a name to log it. /forget <name> removes one.";
+  const HINT = "Send a number or a name to log it. /forget <number or name> removes one.";
 
   it("explains how to save one when there are none", async () => {
     const { send, telegram } = createBot();
@@ -405,7 +470,7 @@ describe("/meals", () => {
     );
   });
 
-  it("lists the saved meals sorted by name", async () => {
+  it("lists the saved meals with their numbers and values", async () => {
     const bot = createBot();
     await log(bot, "Porridge", 1250, 32.5);
     await bot.send({ text: "/save oats" });
@@ -416,28 +481,50 @@ describe("/meals", () => {
 
     expect(bot.telegram.lastText).toBe(
       [
-        "• eggs: 400 kcal, 28 g protein",
-        "• oats: 1,250 kcal, 32.5 g protein",
+        "1. oats: 1,250 kcal, 32.5 g protein",
+        "2. eggs: 400 kcal, 28 g protein",
         "",
         HINT,
       ].join("\n"),
     );
   });
 
-  it("sorts Swedish names in Swedish alphabetical order", async () => {
+  it("lists the saved meals in number order, not name order", async () => {
     const bot = createBot();
     await log(bot, "Snack", 100, 5);
-    await bot.send({ text: "/save ärtsoppa" });
-    await bot.send({ text: "/save ål" });
+    await bot.send({ text: "/save soup" });
+    await bot.send({ text: "/save bread" });
+    await bot.send({ text: "/save apple" });
 
     await bot.send({ text: "/meals" });
 
     expect(bot.telegram.lastText.split("\n").map((line) => line.split(":")[0])).toEqual([
-      "• ål",
-      "• ärtsoppa",
+      "1. soup",
+      "2. bread",
+      "3. apple",
       "",
       HINT,
     ]);
+  });
+
+  it("leaves a gap where a meal was forgotten instead of renumbering", async () => {
+    const bot = createBot();
+    await log(bot, "Snack", 100, 5);
+    await bot.send({ text: "/save soup" });
+    await bot.send({ text: "/save bread" });
+    await bot.send({ text: "/save apple" });
+    await bot.send({ text: "/forget bread" });
+
+    await bot.send({ text: "/meals" });
+
+    expect(bot.telegram.lastText).toBe(
+      [
+        "1. soup: 100 kcal, 5 g protein",
+        "3. apple: 100 kcal, 5 g protein",
+        "",
+        HINT,
+      ].join("\n"),
+    );
   });
 });
 
@@ -483,8 +570,76 @@ describe("/forget", () => {
 
     await send({ text: "/forget" });
 
-    expect(telegram.lastText).toBe("Usage: /forget <name>");
+    expect(telegram.lastText).toBe("Usage: /forget <number or name>");
     expect(await savedMeals()).toHaveLength(1);
+  });
+});
+
+describe("/forget by number", () => {
+  /** "oats" as number 1 and "soup" as number 2. */
+  async function withTwoSaved() {
+    const bot = createBot();
+    await log(bot, "Snack", 100, 5);
+    await bot.send({ text: "/save oats" });
+    await bot.send({ text: "/save soup" });
+    return bot;
+  }
+
+  it("removes the meal with that number and names it", async () => {
+    const { send, telegram } = await withTwoSaved();
+
+    await send({ text: "/forget 2" });
+
+    expect(telegram.lastText).toBe('Forgot "soup".');
+    expect(await savedMeals()).toMatchObject([{ name: "oats", number: 1 }]);
+  });
+
+  it("says so for an unused number and deletes nothing", async () => {
+    const { send, telegram } = await withTwoSaved();
+
+    await send({ text: "/forget 7" });
+
+    expect(telegram.lastText).toBe("No saved meal number 7. Send /meals for the list.");
+    expect(await savedMeals()).toHaveLength(2);
+  });
+});
+
+describe("saved meal numbers in another chat", () => {
+  const OTHER_CHAT = 555;
+
+  /** Another chat already holds numbers 1 and 2. */
+  async function withOtherChat() {
+    await saveMeal(env.DB, OTHER_CHAT, "theirs", SEEDED, 0);
+    await saveMeal(env.DB, OTHER_CHAT, "also theirs", SEEDED, 0);
+    return createBot();
+  }
+
+  it("do not affect the number of the owner's first saved meal", async () => {
+    const bot = await withOtherChat();
+    await log(bot, "Oats", 350, 12);
+
+    await bot.send({ text: "/save oats" });
+
+    expect(bot.telegram.lastText).toMatch(/^Saved "oats" as number 1:/);
+  });
+
+  it("cannot be used to log the other chat's meal", async () => {
+    const { send, estimator } = await withOtherChat();
+    estimator.willReturn(estimateOf("Two of something", 200, 10));
+
+    await send({ text: "2" });
+
+    expect(estimator.estimates).toEqual([{ text: "2" }]);
+    expect(await meals()).toMatchObject([{ description: "Two of something" }]);
+  });
+
+  it("cannot be used to forget the other chat's meal", async () => {
+    const { send, telegram } = await withOtherChat();
+
+    await send({ text: "/forget 2" });
+
+    expect(telegram.lastText).toBe("No saved meal number 2. Send /meals for the list.");
+    expect(await savedMeals()).toHaveLength(2);
   });
 });
 
@@ -514,7 +669,7 @@ describe("other commands", () => {
     expect(telegram.lastText).toContain("/undo - remove the last logged meal");
   });
 
-  it.each(["/save <name>", "/meals", "/forget <name>"])("lists %s in the help text", async (usage) => {
+  it.each(["/save <name>", "/meals", "/forget <number or name>"])("lists %s in the help text", async (usage) => {
     const { send, telegram } = createBot();
 
     await send({ text: "/help" });

@@ -26,6 +26,8 @@ export type SavedMealRow = MealUpdate & {
   chat_id: number;
   /** Normalised name, unique within a chat. */
   name: string;
+  /** Permanent number, unique within a chat. */
+  number: number;
   /** Unix seconds. */
   created_at: number;
 };
@@ -301,14 +303,15 @@ export async function totalsByDate(
 }
 
 /**
- * Save a meal under a name, replacing any saved meal with that name.
+ * Save a meal under a name, replacing any saved meal with that name. A new name gets the
+ * chat's highest number plus one; a replaced meal keeps its number.
  *
  * @param db Database.
  * @param chatId Chat id.
  * @param name Normalised name.
  * @param meal Values to copy.
  * @param createdAt Unix seconds.
- * @returns True if an existing saved meal was replaced, false if the name was new.
+ * @returns Whether an existing saved meal was replaced, and the saved meal's number.
  */
 export async function saveMeal(
   db: D1Database,
@@ -316,13 +319,14 @@ export async function saveMeal(
   name: string,
   meal: MealUpdate,
   createdAt: number,
-): Promise<boolean> {
+): Promise<{ replaced: boolean; number: number }> {
   const existing = await getSavedMeal(db, chatId, name);
   await db
     .prepare(
       `INSERT INTO saved_meals (chat_id, name, description, calories, protein_g, confidence,
-         note, items_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         note, items_json, created_at, number)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+         (SELECT COALESCE(MAX(number), 0) + 1 FROM saved_meals WHERE chat_id = ?))
        ON CONFLICT (chat_id, name) DO UPDATE SET description = excluded.description,
          calories = excluded.calories, protein_g = excluded.protein_g,
          confidence = excluded.confidence, note = excluded.note,
@@ -338,9 +342,11 @@ export async function saveMeal(
       meal.note,
       meal.items_json,
       createdAt,
+      chatId,
     )
     .run();
-  return existing !== null;
+  const saved = await getSavedMeal(db, chatId, name);
+  return { replaced: existing !== null, number: saved!.number };
 }
 
 /**
@@ -363,19 +369,37 @@ export async function getSavedMeal(
 }
 
 /**
+ * Load one saved meal by its number.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param number The saved meal's number.
+ * @returns The saved meal, or null if there is none.
+ */
+export async function getSavedMealByNumber(
+  db: D1Database,
+  chatId: number,
+  number: number,
+): Promise<SavedMealRow | null> {
+  return db
+    .prepare("SELECT * FROM saved_meals WHERE chat_id = ? AND number = ?")
+    .bind(chatId, number)
+    .first<SavedMealRow>();
+}
+
+/**
  * List a chat's saved meals.
  *
  * @param db Database.
  * @param chatId Chat id.
- * @returns The saved meals, sorted by name.
+ * @returns The saved meals, in number order.
  */
 export async function listSavedMeals(db: D1Database, chatId: number): Promise<SavedMealRow[]> {
   const { results } = await db
-    .prepare("SELECT * FROM saved_meals WHERE chat_id = ?")
+    .prepare("SELECT * FROM saved_meals WHERE chat_id = ? ORDER BY number")
     .bind(chatId)
     .all<SavedMealRow>();
-  // Sorted here because SQLite orders by code point, which puts ä before å.
-  return results.sort((a, b) => a.name.localeCompare(b.name, "sv"));
+  return results;
 }
 
 /**
