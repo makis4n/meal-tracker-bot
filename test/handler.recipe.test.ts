@@ -399,6 +399,7 @@ describe("messages around a recipe", () => {
         text: "no egg",
         title: friedRice.title,
         ingredients: friedRice.ingredients.map((item) => item.name),
+        offered: [],
       },
     ]);
     expect(bot.estimator.recipeRevisions).toMatchObject([

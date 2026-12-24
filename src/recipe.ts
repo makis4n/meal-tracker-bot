@@ -44,6 +44,20 @@ export function readStoredRecipe(json: unknown): Recipe | null {
 
 export type Recipe = z.infer<typeof RecipeSchema>;
 
+/** The answer to a change of a recipe. */
+export const RecipeChangeSchema = z.object({
+  // Always the full updated recipe, so it can be stored and changed again.
+  recipe: RecipeSchema,
+  // One or two short sentences for the cook.
+  summary: z.string(),
+  // Up to three swaps for a removed ingredient, such as "courgette (160 g)".
+  alternatives: z.array(z.string()),
+  // True when the cook needs to see the whole recipe again.
+  full: z.boolean(),
+});
+
+export type RecipeChange = z.infer<typeof RecipeChangeSchema>;
+
 /** What one portion should come to. */
 export interface PortionAim {
   calories: number;
@@ -159,4 +173,4 @@ export type AfterRecipeKind = z.infer<typeof AfterRecipeSchema>["kind"];
 
 export const AFTER_RECIPE_SYSTEM_PROMPT = `You route one message in a chat with a meal-tracking bot. The bot has just given the user a recipe, and the user has sent a message without saying what it refers to.
 
-Answer recipe_change if the message asks to alter that recipe: removing, adding or swapping an ingredient, changing an amount, the number of portions, the cooking method or equipment. Short instructions such as "no egg", "less oil" or "make it 6 portions" are recipe changes. Answer meal if the message describes food or drink the user has had and wants logged. Answer other for anything else.`;
+Answer recipe_change if the message asks to alter that recipe: removing, adding or swapping an ingredient, changing an amount, the number of portions, the cooking method or equipment. Short instructions such as "no egg", "less oil" or "make it 6 portions" are recipe changes, and so is naming one of the replacements the bot offered. Answer meal if the message describes food or drink the user has had and wants logged. Answer other for anything else.`;

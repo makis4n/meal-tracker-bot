@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { normaliseMealName, parseCommand, parseMealNumber } from "../src/commands";
-import { formatEstimateReply, formatTotalsLine, formatWeek, helpText } from "../src/format";
+import {
+  formatEstimateReply,
+  formatRecipeChangeReply,
+  formatTotalsLine,
+  formatWeek,
+  helpText,
+} from "../src/format";
 import {
   aimError,
   mealAim,
@@ -425,5 +431,35 @@ describe("portionRecipe items", () => {
     });
 
     expect(items).toEqual([{ name: "Oil", grams: 10, calories: 90, protein_g: 0 }]);
+  });
+});
+
+describe("formatRecipeChangeReply", () => {
+  const reply = (fields: Partial<Parameters<typeof formatRecipeChangeReply>[0]> = {}) =>
+    formatRecipeChangeReply({
+      summary: "Left out the pepper.",
+      missedAim: false,
+      alternatives: ["courgette (160 g)", "baby corn (150 g)"],
+      ...fields,
+    });
+  const OFFER =
+    "You could use instead: courgette (160 g), baby corn (150 g). Reply with one to add it.";
+
+  it("is the summary and the alternatives, with no title, numbers or hints", () => {
+    expect(reply()).toBe(["Left out the pepper.", OFFER].join("\n"));
+  });
+
+  it("warns between the two when a portion is now far from the aim", () => {
+    expect(reply({ missedAim: true })).toBe(
+      ["Left out the pepper.", "This puts a portion more than 10% off your aim.", OFFER].join("\n"),
+    );
+  });
+
+  it("is the summary alone when there are no alternatives", () => {
+    expect(reply({ alternatives: [] })).toBe("Left out the pepper.");
+  });
+
+  it("says Changed as asked for an empty summary", () => {
+    expect(reply({ summary: "" }).split("\n")[0]).toBe("Changed as asked.");
   });
 });

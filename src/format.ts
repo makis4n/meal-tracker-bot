@@ -16,6 +16,14 @@ const MAX_ITEM_LINES = 12;
 const kcal = (value: number) => Math.round(value).toLocaleString("en-US");
 const grams = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
 
+// Protein is shown in whole grams for recipes; the stored portion keeps its decimal.
+const whole = (value: number) => Math.round(value).toLocaleString("en-US");
+const recipePortion = (portion: Macros, aim: Macros | null) => {
+  const aimText = aim ? ` (aim ${kcal(aim.calories)} kcal, ${whole(aim.protein_g)} g)` : "";
+  return `${kcal(portion.calories)} kcal, ${whole(portion.protein_g)} g protein${aimText}`;
+};
+const MISSED_AIM = "Could not get within 10% of your aim with these ingredients.";
+
 /**
  * Human label for a calendar date.
  *
@@ -112,12 +120,9 @@ export function formatRecipeReply(input: {
   updated?: boolean;
 }): string {
   const { portion, aim } = input;
-  // Protein is shown in whole grams here; the stored portion keeps its decimal.
-  const whole = (value: number) => Math.round(value).toLocaleString("en-US");
-  const aimText = aim ? ` (aim ${kcal(aim.calories)} kcal, ${whole(aim.protein_g)} g)` : "";
   return [
     input.updated ? `Updated: ${input.title}` : input.title,
-    `Makes ${input.portions} ${input.portions === 1 ? "portion" : "portions"}. Each: ${kcal(portion.calories)} kcal, ${whole(portion.protein_g)} g protein${aimText}`,
+    `Makes ${input.portions} ${input.portions === 1 ? "portion" : "portions"}. Each: ${recipePortion(portion, aim)}`,
     "",
     "Ingredients (whole batch, raw weights)",
     ...input.ingredients.map(
@@ -136,9 +141,32 @@ export function formatRecipeReply(input: {
             ? "Your daily items already cover your calorie target, so portions are not sized to a goal."
             : "No targets set, so portions are not sized to a goal. /goal 2200 150 sets them.",
         ]),
-    ...(input.missedAim ? ["Could not get within 10% of your aim with these ingredients."] : []),
+    ...(input.missedAim ? [MISSED_AIM] : []),
     "Reply with a change, for example: make it 6 portions.",
     "Reply /save <name> to keep one portion as a saved meal.",
+  ].join("\n");
+}
+
+/**
+ * Short reply for a small change to a recipe, in place of the whole recipe. It carries no
+ * title and no numbers: asking for the full recipe shows those.
+ *
+ * @param input.summary What changed, or an empty string.
+ * @param input.missedAim Whether to warn that a portion is now far from the aim.
+ * @param input.alternatives Swaps for a removed ingredient; none leaves the line out.
+ * @returns The message text.
+ */
+export function formatRecipeChangeReply(input: {
+  summary: string;
+  missedAim: boolean;
+  alternatives: string[];
+}): string {
+  return [
+    input.summary || "Changed as asked.",
+    ...(input.missedAim ? ["This puts a portion more than 10% off your aim."] : []),
+    ...(input.alternatives.length > 0
+      ? [`You could use instead: ${input.alternatives.join(", ")}. Reply with one to add it.`]
+      : []),
   ].join("\n");
 }
 

@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import type { MealRow, SavedMealRow } from "../src/db";
 import type { Estimator, FollowUp, MealEstimate } from "../src/estimate";
 import { handleUpdate, type Deps } from "../src/handler";
-import type { Recipe } from "../src/recipe";
+import type { Recipe, RecipeChange } from "../src/recipe";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "../src/telegram";
 
 export const OWNER = 4242;
@@ -70,7 +70,7 @@ export class FakeEstimator implements Estimator {
   recipes: Parameters<Estimator["recipe"]>[0][] = [];
   private cookings: (Recipe | Error)[] = [];
   recipeRevisions: Parameters<Estimator["reviseRecipe"]>[0][] = [];
-  private recipeChanges: (Recipe | Error)[] = [];
+  private recipeChanges: (RecipeChange | Error)[] = [];
   recipeAdjustments: Parameters<Estimator["adjustRecipe"]>[0][] = [];
   private adjustments: (Recipe | Error)[] = [];
 
@@ -109,9 +109,15 @@ export class FakeEstimator implements Estimator {
     return result;
   }
 
-  /** Script the answers to replies that change a recipe. */
-  willRevise(...results: (Recipe | Error)[]) {
-    this.recipeChanges.push(...results);
+  /** Script the answers to replies that change a recipe. A bare recipe is a full answer. */
+  willRevise(...results: (RecipeChange | Recipe | Error)[]) {
+    this.recipeChanges.push(
+      ...results.map((result) =>
+        result instanceof Error || "recipe" in result
+          ? result
+          : { recipe: result, summary: "", alternatives: [], full: true },
+      ),
+    );
   }
 
   async reviseRecipe(input: Parameters<Estimator["reviseRecipe"]>[0]) {

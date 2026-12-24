@@ -13,8 +13,8 @@ const recipe: Recipe = {
   user_set_portions: false,
 };
 
-/** Answer the Messages API with `recipe`. */
-const stubMessages = () =>
+/** Answer the Messages API with `answer`. */
+const stubMessages = (answer: unknown = recipe) =>
   stubFetch((url) =>
     url.startsWith("https://api.anthropic.com/v1/messages")
       ? Response.json({
@@ -22,7 +22,7 @@ const stubMessages = () =>
           type: "message",
           role: "assistant",
           model: "test-model",
-          content: [{ type: "text", text: JSON.stringify(recipe) }],
+          content: [{ type: "text", text: JSON.stringify(answer) }],
           stop_reason: "end_turn",
           usage: { input_tokens: 1, output_tokens: 1 },
         })
@@ -95,7 +95,7 @@ describe("recipe adjustment and change requests", () => {
     [aim, "733 kcal and 50 g protein"],
     [null, "none"],
   ])("asks for a change at the configured effort with the aim %j", async (given, aimText) => {
-    const calls = stubMessages();
+    const calls = stubMessages({ recipe, summary: "", alternatives: [], full: true });
 
     await estimator().reviseRecipe({ request: "rice", recipe, change: "no salt", aim: given });
 
@@ -108,6 +108,24 @@ describe("recipe adjustment and change requests", () => {
     expect(text).toContain(`Per-portion aim: ${aimText}.`);
     expect(text).toContain(JSON.stringify(recipe));
     expect(text).toContain("The user asks for this change: no salt\n");
+  });
+
+  it("asks for a summary, alternatives and full, and returns them with the recipe", async () => {
+    const change = {
+      recipe,
+      summary: "Left out the salt.",
+      alternatives: ["soy sauce (15 g)"],
+      full: false,
+    };
+    const calls = stubMessages(change);
+
+    const result = await estimator().reviseRecipe({ request: "rice", recipe, change: "no salt", aim });
+
+    expect(result).toEqual(change);
+    const text = onlyText(calls[0]?.body);
+    expect(text).toContain("In summary, say");
+    expect(text).toContain("list in alternatives up to three");
+    expect(text).toContain("Set full to true only when");
   });
 });
 
@@ -132,6 +150,7 @@ describe("routing a message sent after a recipe", () => {
       text: "no egg",
       title: "Kimchi fried rice",
       ingredients: ["Rice", "Eggs"],
+      offered: [],
     });
 
     expect(kind).toBe("recipe_change");
@@ -150,5 +169,36 @@ describe("routing a message sent after a recipe", () => {
         },
       ],
     });
+  });
+});
+
+describe("routing a message sent after a short answer", () => {
+  it("tells the model what was offered, so a bare name can be read as a change", async () => {
+    const calls = stubFetch((url) =>
+      url.startsWith("https://api.anthropic.com/v1/messages")
+        ? Response.json({
+            id: "msg_1",
+            type: "message",
+            role: "assistant",
+            model: "test-model",
+            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change" }) }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 1, output_tokens: 1 },
+          })
+        : undefined,
+    );
+    const estimator = createEstimator({ apiKey: "test", model: "test-model", effort: "high" });
+
+    await estimator.routeAfterRecipe({
+      text: "courgette",
+      title: "Curry",
+      ingredients: ["Chicken"],
+      offered: ["courgette (160 g)", "baby corn (150 g)"],
+    });
+
+    const { messages } = calls[0]?.body as { messages: { content: { text: string }[] }[] };
+    expect(messages[0]!.content[0]!.text).toBe(
+      "The recipe just given: Curry. Its ingredients: Chicken.\nThe bot then offered these in place of an ingredient the user removed: courgette (160 g), baby corn (150 g).\n\nThe user's message: courgette",
+    );
   });
 });

@@ -4,6 +4,8 @@ import { z } from "zod";
 import {
   RECIPE_SYSTEM_PROMPT,
   RecipeSchema,
+  RecipeChangeSchema,
+  type RecipeChange,
   type PortionAim,
   type Recipe,
   AFTER_RECIPE_SYSTEM_PROMPT,
@@ -54,7 +56,6 @@ export interface Estimator {
     portion: PortionAim;
     aim: PortionAim;
   }): Promise<Recipe>;
-  /** Apply the change the user asked for to a recipe written for `request`. */
   /**
    * Decide what a message sent right after a recipe, without replying to it, is about.
    */
@@ -62,13 +63,16 @@ export interface Estimator {
     text: string;
     title: string;
     ingredients: string[];
+    /** Swaps the bot has just offered for a removed ingredient, or none. */
+    offered: string[];
   }): Promise<AfterRecipeKind>;
+  /** Apply the change the user asked for to a recipe written for `request`. */
   reviseRecipe(input: {
     request: string;
     recipe: Recipe;
     change: string;
     aim: PortionAim | null;
-  }): Promise<Recipe>;
+  }): Promise<RecipeChange>;
 }
 
 /** A failed estimate. `reason` is a short machine-readable code meant for logs. */
@@ -272,17 +276,31 @@ ${JSON.stringify(recipe)}
 
 The user asks for this change: ${change}
 
-Return the full updated recipe, changing only what the change requires and what must follow from it (amounts, portions, steps). Amounts the user fixed in the original request stay fixed unless the change says otherwise. Set user_set_portions to true if the change, or the original request, fixes the number of portions or the size of a portion. If the message is not a change that can be applied to this recipe, set is_recipe to false.`,
+Apply the change in its simplest form, and return the full updated recipe as recipe. If an ingredient is removed, remove it from the ingredients and from the steps and leave every other amount as it is. Do not rebalance the recipe unless the user asks for that.
+
+In summary, say in one or two short sentences what changed and whether the dish works without the ingredient or is better with something in its place.
+
+When an ingredient was removed, list in alternatives up to three ingredients that could take its place, each with an amount for the whole batch, like "courgette (160 g)". Otherwise leave the list empty. Do not add any of them to the recipe.
+
+If the change names something the user was offered earlier (the request above lists what was offered), add that ingredient with a sensible amount, with its grams, measure, calories and protein.
+
+Set full to true only when the cook needs the whole recipe again: the number of portions changed, several ingredients changed, or the method changed beyond dropping a mention of the removed ingredient. A single ingredient removed or swapped is not full.
+
+Amounts the user fixed in the original request stay fixed unless the change says otherwise. Set recipe.user_set_portions to true if the change, or the original request, fixes the number of portions or the size of a portion. If the message is not a change that can be applied to this recipe, set recipe.is_recipe to false.`,
         },
       ];
-      return request(RecipeSchema, content, RECIPE_SYSTEM_PROMPT, RECIPE_TIMEOUT_MS);
+      return request(RecipeChangeSchema, content, RECIPE_SYSTEM_PROMPT, RECIPE_TIMEOUT_MS);
     },
 
-    async routeAfterRecipe({ text, title, ingredients }) {
+    async routeAfterRecipe({ text, title, ingredients, offered }) {
+      const offer =
+        offered.length > 0
+          ? `\nThe bot then offered these in place of an ingredient the user removed: ${offered.join(", ")}.`
+          : "";
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         {
           type: "text",
-          text: `The recipe just given: ${title}. Its ingredients: ${ingredients.join(", ")}.
+          text: `The recipe just given: ${title}. Its ingredients: ${ingredients.join(", ")}.${offer}
 
 The user's message: ${text}`,
         },

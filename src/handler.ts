@@ -9,6 +9,7 @@ import {
   formatEstimateReply,
   formatForgotReply,
   formatPlan,
+  formatRecipeChangeReply,
   formatRecipeReply,
   formatSavedMeals,
   formatSavedReply,
@@ -24,6 +25,7 @@ import {
   type MealAim,
   type PortionAim,
   type Recipe,
+  type RecipeChange,
   type AfterRecipeKind,
   readStoredRecipe,
 } from "./recipe";
@@ -76,6 +78,17 @@ const CHANGE_NOT_APPLIED =
   "I couldn't apply that to the recipe. Say what to change, for example: make it 6 portions.";
 const TOO_OLD_TO_CHANGE =
   "That recipe is too old to change. Send /recipe again with what you want.";
+// Texts that ask to see a recipe again, which needs no model call.
+const FULL_RECIPE_REQUESTS = [
+  "full recipe",
+  "full",
+  "recipe",
+  "show recipe",
+  "show full recipe",
+  "whole recipe",
+];
+// The prompt asks for no more, but the schema cannot enforce it.
+const MAX_ALTERNATIVES = 3;
 // The webhook must answer in bounded time, so a slow first recipe call gets no second one.
 const ADJUST_ONLY_WITHIN_MS = 30_000;
 const PLAN_USAGE =
@@ -177,8 +190,9 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
         chatId,
         message.reply_to_message.message_id,
       );
-      if (recipe) await changeRecipe(recipe, message.text, message, deps);
-      else await reply(message, NO_MEAL_TO_CORRECT, deps);
+      if (!recipe) await reply(message, NO_MEAL_TO_CORRECT, deps);
+      else if (asksForFullRecipe(message.text)) await resendRecipe(recipe, message, deps);
+      else await changeRecipe(recipe, message.text, message, deps);
     }
   }
 }
@@ -521,7 +535,10 @@ async function makeRecipe(request: string, message: TelegramMessage, deps: Deps)
       request,
       plan,
       startedAt,
-      run: () => deps.estimator.recipe({ request, aim: plan.aim }),
+      run: async () => ({
+        recipe: await deps.estimator.recipe({ request, aim: plan.aim }),
+        brief: null,
+      }),
       failed: RECIPE_FAILED,
       unusable: NOT_A_RECIPE,
     },
@@ -541,6 +558,10 @@ async function routeAfterRecipe(
   message: TelegramMessage,
   deps: Deps,
 ): Promise<void> {
+  if (asksForFullRecipe(text)) {
+    await resendRecipe(row, message, deps);
+    return;
+  }
   const startedAt = clock(deps);
   await showTyping(message, deps);
   let kind: AfterRecipeKind;
@@ -549,6 +570,8 @@ async function routeAfterRecipe(
       text,
       title: row.title,
       ingredients: (storedRecipe(row)?.recipe.ingredients ?? []).map((item) => item.name),
+      // Without these, a bare "courgette" after "you could use courgette" looks like a meal.
+      offered: lastOffered(row.request),
     });
   } catch (error) {
     // Unknown, so take the path that cannot alter anything: a meal estimate says so itself
@@ -582,7 +605,8 @@ async function changeRecipe(
       request: `${request}\nChange: ${change}`,
       plan,
       startedAt,
-      run: () => deps.estimator.reviseRecipe({ request, recipe, change, aim: plan.aim }),
+      run: async () =>
+        toDraft(await deps.estimator.reviseRecipe({ request, recipe, change, aim: plan.aim })),
       failed: CHANGE_FAILED,
       unusable: CHANGE_NOT_APPLIED,
       updated: true,
@@ -598,6 +622,53 @@ async function changeRecipe(
   );
 }
 
+function asksForFullRecipe(text: string): boolean {
+  // Quotes and closing punctuation are ignored: phone keyboards add a full stop unasked, and
+  // a miss here becomes a model call that stores "full recipe." as a change.
+  const wanted = text
+    .trim()
+    .toLowerCase()
+    .replace(/^["'“”‘’]+|["'“”‘’.!?]+$/g, "")
+    .trim();
+  return FULL_RECIPE_REQUESTS.includes(wanted);
+}
+
+/** The swaps offered in the last short answer of a recipe's history, if that is how it ends. */
+function lastOffered(request: string | null): string[] {
+  const offered = /Offered instead: (.+)\.$/.exec(request?.split("\n").at(-1) ?? "");
+  return offered?.[1]?.split(", ") ?? [];
+}
+
+/** Reply with a stored recipe in full again, without a model call or a new row. */
+async function resendRecipe(
+  row: store.RecipeRow,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  const previous = storedRecipe(row);
+  if (!previous) {
+    await reply(message, TOO_OLD_TO_CHANGE, deps);
+    return;
+  }
+  const plan = (await loadPlan(deps.db, message.chat.id)).result;
+  const updated = previous.request.includes("\nChange: ");
+  const target = adjustmentTarget(previous.recipe, plan);
+  await store.linkRecipeMessage(deps.db, message.chat.id, message.message_id, row.id);
+  const sent = await reply(message, fullRecipeText(previous.recipe, plan, target, updated), deps);
+  await store.linkRecipeMessage(deps.db, message.chat.id, sent.message_id, row.id);
+}
+
+/** A recipe from the model. `brief` is set when a short answer is enough to show it. */
+interface RecipeDraft {
+  recipe: Recipe;
+  brief: { summary: string; alternatives: string[] } | null;
+}
+
+function toDraft({ recipe, summary, alternatives, full }: RecipeChange): RecipeDraft {
+  const brief = { summary, alternatives: alternatives.slice(0, MAX_ALTERNATIVES) };
+  return { recipe, brief: full ? null : brief };
+}
+
 /** The request and full recipe kept with a row, or null if it has none that can be read. */
 function storedRecipe(row: store.RecipeRow): { request: string; recipe: Recipe } | null {
   if (row.request === null || row.recipe_json === null) return null;
@@ -611,8 +682,40 @@ function storedRecipe(row: store.RecipeRow): { request: string; recipe: Recipe }
   return recipe ? { request: row.request, recipe } : null;
 }
 
+/** What one portion should be adjusted towards. Portions the user chose are theirs to keep. */
+function adjustmentTarget(recipe: Recipe, plan: MealAim): PortionAim | null {
+  return recipe.user_set_portions ? null : plan.aim;
+}
+
+function missesAim(portion: PortionAim, target: PortionAim | null): boolean {
+  return target !== null && aimError(portion, target) > AIM_TOLERANCE;
+}
+
+/** The reply that shows a whole recipe. `target` is what a missed aim is judged against. */
+function fullRecipeText(
+  recipe: Recipe,
+  plan: MealAim,
+  target: PortionAim | null,
+  updated?: boolean,
+): string {
+  const { portions, portion } = portionRecipe(recipe);
+  return formatRecipeReply({
+    title: recipe.title,
+    portions,
+    portion,
+    ingredients: recipe.ingredients,
+    steps: recipe.steps,
+    note: recipe.note,
+    aim: plan.aim,
+    noAimReason: plan.reason,
+    missedAim: missesAim(portion, target),
+    updated,
+  });
+}
+
 /**
  * Get a recipe from the model, bring it closer to the aim if needed, reply with it and store it.
+ * A draft with `brief` set gets a short reply and is not adjusted.
  * `request` is stored with the recipe. `failed` is sent if the call fails, `unusable` if what
  * comes back is not a recipe.
  */
@@ -621,7 +724,7 @@ async function cookRecipe(
     request: string;
     plan: MealAim;
     startedAt: number;
-    run: () => Promise<Recipe>;
+    run: () => Promise<RecipeDraft>;
     failed: string;
     unusable: string;
     updated?: boolean;
@@ -632,38 +735,37 @@ async function cookRecipe(
   deps: Deps,
 ): Promise<void> {
   await showTyping(message, deps);
-  let first: Recipe | null = null;
+  let draft: RecipeDraft | null = null;
   try {
-    first = await job.run();
+    draft = await job.run();
   } catch (error) {
     const reason = error instanceof EstimateError ? error.reason : "unexpected";
     console.error(`Estimate failed (${reason})`, error);
   }
-  if (!first || !isUsable(first)) {
-    const sent = await reply(message, first ? job.unusable : job.failed, deps);
+  if (!draft || !isUsable(draft.recipe)) {
+    const sent = await reply(message, draft ? job.unusable : job.failed, deps);
     await job.onNoRecipe?.(sent.message_id);
     return;
   }
-  const { aim, reason } = job.plan;
-  // Portions the user chose are theirs to keep, even when they miss the aim.
-  const target = first.user_set_portions ? null : aim;
+  const { recipe: first, brief } = draft;
+  const target = adjustmentTarget(first, job.plan);
+  // A short answer is never adjusted: rebalancing is what the owner did not ask for.
   const recipe =
-    target && clock(deps) - job.startedAt <= ADJUST_ONLY_WITHIN_MS
+    !brief && target && clock(deps) - job.startedAt <= ADJUST_ONLY_WITHIN_MS
       ? await adjustToAim(job.request, first, target, message, deps)
       : first;
   const { portions, portion, items } = portionRecipe(recipe);
-  const text = formatRecipeReply({
-    title: recipe.title,
-    portions,
-    portion,
-    ingredients: recipe.ingredients,
-    steps: recipe.steps,
-    note: recipe.note,
-    aim,
-    noAimReason: reason,
-    missedAim: target !== null && aimError(portion, target) > AIM_TOLERANCE,
-    updated: job.updated,
-  });
+  const text = brief
+    ? formatRecipeChangeReply({
+        summary: brief.summary,
+        missedAim: missesAim(portion, target),
+        alternatives: brief.alternatives,
+      })
+    : fullRecipeText(recipe, job.plan, target, job.updated);
+  // What was offered is kept, so that a later reply naming one of them makes sense to the model.
+  const offered = brief?.alternatives.length
+    ? ` Offered instead: ${brief.alternatives.join(", ")}.`
+    : "";
   const sent = await reply(message, text, deps);
   await store.insertRecipe(deps.db, {
     chat_id: message.chat.id,
@@ -675,7 +777,8 @@ async function cookRecipe(
     calories: portion.calories,
     protein_g: portion.protein_g,
     items_json: JSON.stringify(items),
-    request: job.request,
+    // Trailing punctuation is dropped first, so the history never reads "no peppers..".
+    request: offered ? `${job.request.replace(/[.!?\s]+$/, "")}.${offered}` : job.request,
     recipe_json: JSON.stringify(recipe),
   });
 }
