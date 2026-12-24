@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import type { MealRow } from "../src/db";
+import type { MealRow, SavedMealRow } from "../src/db";
 import type { Estimator, FollowUp, MealEstimate } from "../src/estimate";
 import { handleUpdate, type Deps } from "../src/handler";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "../src/telegram";
@@ -153,6 +153,8 @@ export async function rows<T = Record<string, unknown>>(sql: string): Promise<T[
 
 export const meals = () => rows<MealRow>("SELECT * FROM meals ORDER BY id");
 
+export const savedMeals = () => rows<SavedMealRow>("SELECT * FROM saved_meals ORDER BY name");
+
 export const links = () =>
   rows<{ message_id: number; meal_id: number }>(
     "SELECT message_id, meal_id FROM meal_messages ORDER BY message_id",
@@ -160,11 +162,17 @@ export const links = () =>
 
 export async function rowCounts() {
   const counts: Record<string, number> = {};
-  for (const table of ["meals", "meal_messages", "targets", "processed_updates"]) {
+  for (const table of ["meals", "meal_messages", "targets", "processed_updates", "saved_meals"]) {
     const [row] = await rows<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`);
     counts[table] = row?.n ?? -1;
   }
   return counts;
 }
 
-export const NOTHING_STORED = { meals: 0, meal_messages: 0, targets: 0, processed_updates: 0 };
+export const NOTHING_STORED = {
+  meals: 0,
+  meal_messages: 0,
+  targets: 0,
+  processed_updates: 0,
+  saved_meals: 0,
+};

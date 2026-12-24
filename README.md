@@ -79,12 +79,16 @@ npx wrangler secret put ALLOWED_USER_ID
 - Send a photo of a meal. A caption improves the estimate: weights, ingredients, brand, cooking method, or "I ate half" all override what the photo suggests. A nutrition label in the photo is read directly.
 - Or just describe what you ate, in English or Swedish.
 - To correct an estimate, send the correction as your next message ("that was a sticky toffee pudding", "the rice was 300 g"). Within an hour of the meal the bot works out whether your text corrects it or is something new, and a corrected meal is updated in place, never counted twice. Replying to the estimate, or to your original message, always corrects that meal, at any time.
+- Log a saved meal by sending its name: it is logged instantly, without a model call. A saved meal is a snapshot of the meal it was saved from, so later corrections to that meal do not change it.
 
 | Command | Effect |
 | --- | --- |
 | `/today` | Today's meals and totals |
 | `/week` | The last 7 days and their average |
 | `/undo` | Remove the last logged meal |
+| `/save oats` | Save the last meal, or the one you reply to, under a name (up to 40 characters) |
+| `/meals` | List your saved meals |
+| `/forget oats` | Delete a saved meal |
 | `/goal` | Show daily targets |
 | `/goal 2200 150` | Set targets: kcal (500-10000) and protein in grams (10-500) |
 | `/summary` | Turn the daily summary off or on. The reply says which, and the time when it is on |

@@ -1,10 +1,12 @@
-import { parseCommand } from "./commands";
+import { normaliseMealName, parseCommand } from "./commands";
 import * as store from "./db";
 import { EstimateError, type Estimator, type MealEstimate } from "./estimate";
 import {
   formatDateLabel,
   formatDaySummary,
   formatEstimateReply,
+  formatSavedMeals,
+  formatSavedReply,
   formatTotalsLine,
   formatWeek,
   helpText,
@@ -39,6 +41,9 @@ const FOLLOW_UP_WINDOW_SECONDS = 60 * 60;
 const SUMMARY_USAGE =
   "Usage: /summary 2030 sets the time (24-hour clock). /summary alone turns it off or on.";
 const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
+const SAVE_USAGE =
+  "Usage: /save <name> (up to 40 characters), as a reply to an estimate or right after logging a meal.";
+const FORGET_USAGE = "Usage: /forget <name>";
 
 /**
  * Handle one Telegram update.
@@ -81,6 +86,13 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
     else await reply(message, UNREADABLE_FILE, deps);
   } else if (message.text) {
     if (!message.reply_to_message) {
+      // Before the follow-up check, so a saved name sent right after a meal is not a correction.
+      const name = normaliseMealName(message.text);
+      const saved = name === null ? null : await store.getSavedMeal(deps.db, chatId, name);
+      if (saved) {
+        await logSaved(saved, message.text, message, deps);
+        return;
+      }
       const recent = await store.getLatestMeal(deps.db, chatId);
       const age = recent ? message.date - recent.logged_at : -1;
       if (recent && age >= 0 && age <= FOLLOW_UP_WINDOW_SECONDS) {
@@ -149,6 +161,51 @@ async function handleCommand(
       await send(
         `Removed: ${removed.description} (${Math.round(removed.calories)} kcal, ${removed.protein_g} g protein).\n\n` +
           formatTotalsLine(dayLabel(removed.local_date, today), totals, targets),
+      );
+      return;
+    }
+    case "save": {
+      const name = normaliseMealName(command.args.join(" "));
+      if (name === null) {
+        await send(SAVE_USAGE);
+        return;
+      }
+      let meal: store.MealRow | null;
+      if (message.reply_to_message) {
+        const mealId = await store.findMealByMessage(
+          db,
+          chatId,
+          message.reply_to_message.message_id,
+        );
+        meal = mealId === null ? null : await store.getMeal(db, mealId);
+        if (!meal) {
+          await send("That message isn't tied to a logged meal.");
+          return;
+        }
+      } else {
+        meal = await store.getLatestMeal(db, chatId);
+        if (!meal) {
+          await send("Nothing logged yet to save.");
+          return;
+        }
+      }
+      const replaced = await store.saveMeal(db, chatId, name, meal, message.date);
+      await send(formatSavedReply(name, meal, replaced));
+      return;
+    }
+    case "meals":
+      await send(formatSavedMeals(await store.listSavedMeals(db, chatId)));
+      return;
+    case "forget": {
+      const name = normaliseMealName(command.args.join(" "));
+      if (name === null) {
+        await send(FORGET_USAGE);
+        return;
+      }
+      await send(
+        (await store.deleteSavedMeal(db, chatId, name))
+          ? `Forgot "${name}".`
+          : `No saved meal called "${name}". Send /meals for the list.`,
       );
       return;
     }
@@ -236,6 +293,34 @@ async function logPhoto(fileId: string, message: TelegramMessage, deps: Deps): P
 async function logText(text: string, message: TelegramMessage, deps: Deps): Promise<void> {
   const estimate = await tryEstimate(message, deps, () => deps.estimator.estimate({ text }));
   if (estimate) await logMeal(estimate, "text", text, message, deps);
+}
+
+/** Log a saved meal again. Its stored values are used as they are, without the model. */
+async function logSaved(
+  saved: store.SavedMealRow,
+  userText: string,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  const date = localDate(message.date, deps.config.timeZone);
+  const values: store.MealUpdate = {
+    description: saved.description,
+    calories: saved.calories,
+    protein_g: saved.protein_g,
+    confidence: saved.confidence,
+    note: saved.note,
+    items_json: saved.items_json,
+  };
+  const mealId = await store.insertMeal(deps.db, {
+    ...values,
+    chat_id: message.chat.id,
+    local_date: date,
+    logged_at: message.date,
+    // The meals table allows only 'photo' and 'text'.
+    source: "text",
+    user_text: userText,
+  });
+  await replyWithEstimate(mealId, store.rowToEstimate(saved), values, date, message, deps);
 }
 
 /**

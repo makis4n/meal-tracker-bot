@@ -22,6 +22,14 @@ export type MealUpdate = Pick<
   "description" | "calories" | "protein_g" | "confidence" | "note" | "items_json"
 >;
 
+export type SavedMealRow = MealUpdate & {
+  chat_id: number;
+  /** Normalised name, unique within a chat. */
+  name: string;
+  /** Unix seconds. */
+  created_at: number;
+};
+
 export interface Totals {
   calories: number;
   protein_g: number;
@@ -49,7 +57,7 @@ export interface ChatSettings {
  * @returns The estimate, with `is_meal` true.
  * @throws SyntaxError if `items_json` is not valid JSON.
  */
-export function rowToEstimate(row: MealRow): MealEstimate {
+export function rowToEstimate(row: MealUpdate): MealEstimate {
   return {
     is_meal: true,
     description: row.description,
@@ -290,6 +298,104 @@ export async function totalsByDate(
     .bind(chatId, fromDate, toDate)
     .all<Totals & { local_date: string }>();
   return results;
+}
+
+/**
+ * Save a meal under a name, replacing any saved meal with that name.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param name Normalised name.
+ * @param meal Values to copy.
+ * @param createdAt Unix seconds.
+ * @returns True if an existing saved meal was replaced, false if the name was new.
+ */
+export async function saveMeal(
+  db: D1Database,
+  chatId: number,
+  name: string,
+  meal: MealUpdate,
+  createdAt: number,
+): Promise<boolean> {
+  const existing = await getSavedMeal(db, chatId, name);
+  await db
+    .prepare(
+      `INSERT INTO saved_meals (chat_id, name, description, calories, protein_g, confidence,
+         note, items_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (chat_id, name) DO UPDATE SET description = excluded.description,
+         calories = excluded.calories, protein_g = excluded.protein_g,
+         confidence = excluded.confidence, note = excluded.note,
+         items_json = excluded.items_json, created_at = excluded.created_at`,
+    )
+    .bind(
+      chatId,
+      name,
+      meal.description,
+      meal.calories,
+      meal.protein_g,
+      meal.confidence,
+      meal.note,
+      meal.items_json,
+      createdAt,
+    )
+    .run();
+  return existing !== null;
+}
+
+/**
+ * Load one saved meal.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param name Normalised name.
+ * @returns The saved meal, or null if there is none.
+ */
+export async function getSavedMeal(
+  db: D1Database,
+  chatId: number,
+  name: string,
+): Promise<SavedMealRow | null> {
+  return db
+    .prepare("SELECT * FROM saved_meals WHERE chat_id = ? AND name = ?")
+    .bind(chatId, name)
+    .first<SavedMealRow>();
+}
+
+/**
+ * List a chat's saved meals.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The saved meals, sorted by name.
+ */
+export async function listSavedMeals(db: D1Database, chatId: number): Promise<SavedMealRow[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM saved_meals WHERE chat_id = ?")
+    .bind(chatId)
+    .all<SavedMealRow>();
+  // Sorted here because SQLite orders by code point, which puts ä before å.
+  return results.sort((a, b) => a.name.localeCompare(b.name, "sv"));
+}
+
+/**
+ * Delete a saved meal. Meals already logged from it are kept.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param name Normalised name.
+ * @returns False if there was no saved meal with that name.
+ */
+export async function deleteSavedMeal(
+  db: D1Database,
+  chatId: number,
+  name: string,
+): Promise<boolean> {
+  const result = await db
+    .prepare("DELETE FROM saved_meals WHERE chat_id = ? AND name = ?")
+    .bind(chatId, name)
+    .run();
+  return result.meta.changes === 1;
 }
 
 /**

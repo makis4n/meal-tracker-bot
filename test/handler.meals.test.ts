@@ -10,6 +10,7 @@ import {
   notAMeal,
   OWNER,
   rowCounts,
+  savedMeals,
   STRANGER,
   NOTHING_STORED,
 } from "./helpers";
@@ -345,6 +346,174 @@ describe("text sent shortly after a meal, not as a reply", () => {
 
     expect(telegram.lastText.split("\n")[0]).toBe(UPDATED);
     expect(await meals()).toHaveLength(1);
+  });
+});
+
+describe("logging a saved meal by name", () => {
+  const breakfast: MealEstimate = {
+    is_meal: true,
+    description: "Oats with whey",
+    items: [
+      { name: "Oats", grams: 80, calories: 300, protein_g: 10.5 },
+      { name: "Whey", grams: 30, calories: 120, protein_g: 24 },
+    ],
+    confidence: "high",
+    note: "Weighed.",
+  };
+
+  /** Breakfast logged at noon (messages 1 and 1000) and saved as "morning oats". */
+  async function withSaved() {
+    const bot = createBot();
+    bot.estimator.willReturn(breakfast);
+    await bot.send({ photo });
+    await bot.send({ text: "/save morning oats" });
+    return bot;
+  }
+
+  const LATER = at("2026-12-21T14:00:00Z");
+
+  it("logs a new meal with the saved values and what was typed", async () => {
+    const { send } = await withSaved();
+
+    await send({ text: "  Morning   OATS ", date: LATER });
+
+    const [original, copy] = await meals();
+    expect(await meals()).toHaveLength(2);
+    expect(copy).toMatchObject({
+      description: "Oats with whey",
+      calories: 420,
+      protein_g: 34.5,
+      confidence: "high",
+      note: "Weighed.",
+      items_json: original!.items_json,
+      source: "text",
+      user_text: "  Morning   OATS ",
+      logged_at: LATER,
+      local_date: "2026-12-21",
+    });
+  });
+
+  it("uses neither the estimator nor the typing indicator", async () => {
+    const { send, estimator, telegram } = await withSaved();
+    const actions = telegram.actions.length;
+
+    await send({ text: "morning oats", date: LATER });
+
+    expect(estimator.estimates).toHaveLength(1);
+    expect(estimator.revisions).toEqual([]);
+    expect(estimator.interpretations).toEqual([]);
+    expect(telegram.actions).toHaveLength(actions);
+  });
+
+  it("replies with the usual estimate and the day's totals", async () => {
+    const { send, telegram } = await withSaved();
+
+    await send({ text: "morning oats", date: LATER });
+
+    expect(telegram.sent.at(-1)).toMatchObject({
+      replyTo: 3,
+      text: [
+        "Oats with whey: 420 kcal, 34.5 g protein",
+        "• Oats, 80 g: 300 kcal, 10.5 g",
+        "• Whey, 30 g: 120 kcal, 24 g",
+        "Confidence: high. Weighed.",
+        "",
+        "Today: 840 kcal · 69 g protein",
+        "Reply to this message to correct it.",
+      ].join("\n"),
+    });
+  });
+
+  it("links the owner's message and the reply to the new meal", async () => {
+    const { send, telegram } = await withSaved();
+
+    await send({ text: "morning oats", date: LATER });
+
+    const copy = (await meals())[1]!;
+    expect((await links()).filter((l) => l.meal_id === copy.id).map((l) => l.message_id)).toEqual([
+      3,
+      telegram.sent.at(-1)!.messageId,
+    ]);
+  });
+
+  it("logs a second meal, not a correction, right after another meal", async () => {
+    const { send, estimator } = await withSaved();
+
+    await send({ text: "morning oats", date: at("2026-12-21T11:01:00Z") });
+
+    expect(estimator.interpretations).toEqual([]);
+    expect(await meals()).toHaveLength(2);
+  });
+
+  it("changes only the logged copy when the copy is corrected", async () => {
+    const { send, replyTo, estimator, telegram } = await withSaved();
+    const saved = await savedMeals();
+    await send({ text: "morning oats", date: LATER });
+    const estimateMessage = telegram.sent.at(-1)!.messageId;
+    estimator.willReturn(estimateOf("Large oats", 700, 50));
+
+    await send({ text: "large", date: LATER, reply_to_message: replyTo(estimateMessage) });
+
+    expect(await meals()).toMatchObject([
+      { description: "Oats with whey", calories: 420 },
+      { description: "Large oats", calories: 700 },
+    ]);
+    expect(await savedMeals()).toEqual(saved);
+  });
+
+  it("keeps the saved meal when the logged copy is undone", async () => {
+    const { send } = await withSaved();
+    const saved = await savedMeals();
+    await send({ text: "morning oats", date: LATER });
+
+    await send({ text: "/undo", date: LATER });
+
+    expect(await meals()).toHaveLength(1);
+    expect(await savedMeals()).toEqual(saved);
+  });
+
+  it("estimates text that only contains the name among other words", async () => {
+    const { send, estimator } = await withSaved();
+    estimator.willReturn(estimateOf("Oats and banana", 500, 15));
+
+    await send({ text: "morning oats and a banana", date: LATER });
+
+    expect(estimator.estimates.at(-1)).toEqual({ text: "morning oats and a banana" });
+    expect((await meals()).at(-1)).toMatchObject({ description: "Oats and banana" });
+  });
+
+  it("treats a reply whose text is a saved name as a correction", async () => {
+    const { send, replyTo, estimator } = await withSaved();
+    estimator.willReturn(estimateOf("Large oats", 700, 50));
+
+    await send({ text: "morning oats", reply_to_message: replyTo(1000) });
+
+    expect(estimator.revisions).toMatchObject([{ correction: "morning oats" }]);
+    expect(await meals()).toMatchObject([{ description: "Large oats" }]);
+  });
+
+  it("files a saved meal sent at 23:30 UTC under the next Stockholm day", async () => {
+    const { send, telegram } = await withSaved();
+
+    await send({ text: "morning oats", date: at("2026-12-21T23:30:00Z") });
+
+    expect((await meals()).map((m) => m.local_date)).toEqual(["2026-12-21", "2026-12-22"]);
+    expect(telegram.lastText).toContain("Today: 420 kcal · 34.5 g protein");
+  });
+
+  it.each([
+    ["another user", { from: { id: STRANGER }, chat: { id: STRANGER, type: "private" } }],
+    ["the owner in a group chat", { chat: { id: -100, type: "group" } }],
+    ["a message with no sender", { from: undefined }],
+  ])("silently ignores a saved name from %s", async (_label, who) => {
+    const { send, telegram } = await withSaved();
+    const before = await rowCounts();
+    const replies = telegram.sent.length;
+
+    await send({ ...who, text: "morning oats", date: LATER });
+
+    expect(telegram.sent).toHaveLength(replies);
+    expect(await rowCounts()).toEqual(before);
   });
 });
 

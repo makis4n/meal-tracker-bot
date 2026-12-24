@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCommand } from "../src/commands";
+import { normaliseMealName, parseCommand } from "../src/commands";
 import { formatEstimateReply, formatTotalsLine, formatWeek } from "../src/format";
 import {
   addDays,
@@ -60,6 +60,23 @@ describe("parseCommand", () => {
 
   it.each(["", "hello /today", "/", "/@MyBot"])("returns null for %j", (text) => {
     expect(parseCommand(text)).toBeNull();
+  });
+});
+
+describe("normaliseMealName", () => {
+  it.each([
+    ["oats", "oats"],
+    ["  Chicken \t  RICE\n", "chicken rice"],
+    ["ÄGG och Ål", "ägg och ål"],
+    ["a/b", "a/b"],
+    ["a".repeat(40), "a".repeat(40)],
+    [`  ${"a".repeat(40)}  `, "a".repeat(40)],
+  ])("normalises %j to %j", (text, name) => {
+    expect(normaliseMealName(text)).toBe(name);
+  });
+
+  it.each(["", "   ", "a".repeat(41), "/oats", "  /oats"])("rejects %j", (text) => {
+    expect(normaliseMealName(text)).toBeNull();
   });
 });
 
