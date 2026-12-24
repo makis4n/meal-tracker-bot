@@ -1,6 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "meal-tracker-bot",
+  // Personal Cloudflare account, pinned so a login that sees several accounts cannot deploy elsewhere.
+  "account_id": "d3c9459e6118ca85b395d28a66913626",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -9,8 +11,7 @@
     {
       "binding": "DB",
       "database_name": "meal-tracker",
-      // Replace with the id printed by `npx wrangler d1 create meal-tracker`.
-      "database_id": "REPLACE_WITH_ID_FROM_wrangler_d1_create",
+      "database_id": "7d2357ab-d828-42be-b236-04fe3f9a7de3",
       "migrations_dir": "migrations"
     }
   ],
