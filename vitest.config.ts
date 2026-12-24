@@ -15,6 +15,8 @@ export default defineConfig({
           TELEGRAM_WEBHOOK_SECRET: "test-webhook-secret",
           ANTHROPIC_API_KEY: "test-anthropic-key",
           ALLOWED_USER_ID: "4242",
+          // Pinned, so the summary tests do not move when the deployed default changes.
+          SUMMARY_HOUR: "21",
         },
         // Backstop below the fetch stub in test/setup.ts: nothing leaves the machine.
         outboundService: () => new Response("network is disabled in tests", { status: 599 }),

@@ -157,7 +157,7 @@ Set under `vars` in `wrangler.jsonc`, then deploy.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TIMEZONE` | `Europe/Stockholm` | IANA timezone that decides where a day starts and ends |
-| `SUMMARY_HOUR` | `21` | Local hour (0-23) of the daily summary until you choose a time with `/summary` |
+| `SUMMARY_HOUR` | `22` | Local hour (0-23) of the daily summary until you choose a time with `/summary` |
 | `CLAUDE_MODEL` | `claude-opus-5-6` | Model used for estimates. `claude-sonnet-5-6` costs roughly half |
 | `CLAUDE_EFFORT` | `medium` | `low`, `medium`, `high`, `xhigh` or `max` |
 

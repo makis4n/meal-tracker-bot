@@ -20,7 +20,7 @@
   "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "TIMEZONE": "Europe/Stockholm",
-    "SUMMARY_HOUR": "21",
+    "SUMMARY_HOUR": "22",
     "CLAUDE_MODEL": "claude-opus-5-6",
     "CLAUDE_EFFORT": "medium"
   }

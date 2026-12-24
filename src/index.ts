@@ -14,7 +14,7 @@ import { createTelegramApi, type TelegramUpdate } from "./telegram";
 import { localDate, localMinutes } from "./time";
 
 const UPDATE_RETENTION_SECONDS = 7 * 24 * 60 * 60;
-const FALLBACK_SUMMARY_HOUR = 21;
+const FALLBACK_SUMMARY_HOUR = 22;
 // A summary whose minute was missed is still sent this long after its time. Beyond that
 // (a long outage, or the first run after a deploy) the day is skipped, not sent late.
 const SUMMARY_CATCH_UP_MINUTES = 15;
