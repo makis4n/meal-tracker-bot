@@ -211,8 +211,8 @@ export function helpText(): string {
     "/forget oats - delete one, by name or number",
     "",
     "<b>Settings</b>",
-    "/goal 2200 150 - daily calorie and protein targets",
-    "/summary 2030 - time of the daily summary",
+    "/goal 2200 150 - set daily calorie and protein targets",
+    "/summary 2030 - set the time of the daily summary",
     "/summary - turn the summary off or on",
   ].join("\n");
 }
