@@ -38,7 +38,9 @@ function dish(calories: number, protein_g: number, fields: Partial<Recipe> = {})
     is_recipe: true,
     title: "Stew",
     portions: 1,
-    ingredients: [{ name: `Mix ${calories}/${protein_g}`, grams: 500, calories, protein_g }],
+    ingredients: [
+      { name: `Mix ${calories}/${protein_g}`, grams: 500, measure: "", calories, protein_g },
+    ],
     steps: ["Cook it."],
     note: "",
     user_set_portions: false,

@@ -388,7 +388,7 @@ describe("/recipe with a plan", () => {
     is_recipe: true,
     title: "Rice",
     portions: 2,
-    ingredients: [{ name: "Rice", grams: 200, calories: 720, protein_g: 14 }],
+    ingredients: [{ name: "Rice", grams: 200, measure: "", calories: 720, protein_g: 14 }],
     steps: ["Cook the rice."],
     note: "",
     user_set_portions: false,

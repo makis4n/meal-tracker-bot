@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { normaliseMealName, parseCommand, parseMealNumber } from "../src/commands";
 import { formatEstimateReply, formatTotalsLine, formatWeek, helpText } from "../src/format";
-import { aimError, mealAim, portionRecipe, type Recipe } from "../src/recipe";
+import {
+  aimError,
+  mealAim,
+  portionRecipe,
+  type Recipe,
+  readStoredRecipe,
+} from "../src/recipe";
 import {
   addDays,
   formatClock,
@@ -230,8 +236,8 @@ describe("portionRecipe", () => {
     title: "Stew",
     portions,
     ingredients: [
-      { name: "Beef", grams: 500, calories: 1000.4, protein_g: 100.26 },
-      { name: "Beans", grams: 250, calories: 300.4, protein_g: 20.33 },
+      { name: "Beef", grams: 500, measure: "", calories: 1000.4, protein_g: 100.26 },
+      { name: "Beans", grams: 250, measure: "2 tins", calories: 300.4, protein_g: 20.33 },
     ],
     steps: [],
     note: "",
@@ -366,5 +372,58 @@ describe("helpText", () => {
     expect(helpText()).toContain(
       "\n<b>Recipes</b>\n/recipe kimchi fried rice 840g chicken breast - ",
     );
+  });
+});
+
+describe("readStoredRecipe", () => {
+  const stored = {
+    is_recipe: true,
+    title: "Stew",
+    portions: 2,
+    ingredients: [{ name: "Beef", grams: 500, calories: 1000, protein_g: 100 }],
+    steps: ["Cook it."],
+    note: "",
+    user_set_portions: false,
+  };
+
+  it("reads a recipe stored before ingredients had a measure, giving them an empty one", () => {
+    expect(readStoredRecipe(stored)?.ingredients).toEqual([
+      { name: "Beef", grams: 500, measure: "", calories: 1000, protein_g: 100 },
+    ]);
+  });
+
+  it("keeps a measure that is stored", () => {
+    const withMeasure = {
+      ...stored,
+      ingredients: [{ ...stored.ingredients[0], measure: "2 tbsp" }],
+    };
+
+    expect(readStoredRecipe(withMeasure)?.ingredients[0]?.measure).toBe("2 tbsp");
+  });
+
+  it.each([
+    ["null", null],
+    ["a string", "recipe"],
+    ["an object without ingredients", { title: "Stew" }],
+    ["ingredients that are not objects", { ...stored, ingredients: ["beef"] }],
+    ["an ingredient without grams", { ...stored, ingredients: [{ name: "Beef" }] }],
+  ])("returns null for %s", (_label, value) => {
+    expect(readStoredRecipe(value)).toBeNull();
+  });
+});
+
+describe("portionRecipe items", () => {
+  it("carry weights and nutrition only, not the batch's spoon measures", () => {
+    const { items } = portionRecipe({
+      is_recipe: true,
+      title: "Dressing",
+      portions: 2,
+      ingredients: [{ name: "Oil", grams: 20, measure: "1.5 tbsp", calories: 180, protein_g: 0 }],
+      steps: [],
+      note: "",
+      user_set_portions: false,
+    });
+
+    expect(items).toEqual([{ name: "Oil", grams: 10, calories: 90, protein_g: 0 }]);
   });
 });

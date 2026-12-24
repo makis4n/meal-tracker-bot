@@ -7,12 +7,40 @@ export const RecipeSchema = z.object({
   title: z.string(),
   portions: z.number(),
   ingredients: z.array(
-    z.object({ name: z.string(), grams: z.number(), calories: z.number(), protein_g: z.number() }),
+    z.object({
+      name: z.string(),
+      grams: z.number(),
+      // How a cook would measure it when not by weight, such as "2 tbsp", or "" if grams are it.
+      measure: z.string(),
+      calories: z.number(),
+      protein_g: z.number(),
+    }),
   ),
   steps: z.array(z.string()),
   note: z.string(),
   user_set_portions: z.boolean(),
 });
+
+/**
+ * Read a recipe that was stored earlier. One stored before ingredients had a `measure` is
+ * given empty measures, so it can still be changed.
+ *
+ * @param json The parsed stored value.
+ * @returns The recipe, or null if the value is not a recipe.
+ */
+export function readStoredRecipe(json: unknown): Recipe | null {
+  const withMeasures =
+    typeof json === "object" && json !== null && Array.isArray((json as Recipe).ingredients)
+      ? {
+          ...json,
+          ingredients: (json as Recipe).ingredients.map((item: unknown) =>
+            typeof item === "object" && item !== null ? { measure: "", ...item } : item,
+          ),
+        }
+      : json;
+  const parsed = RecipeSchema.safeParse(withMeasures);
+  return parsed.success ? parsed.data : null;
+}
 
 export type Recipe = z.infer<typeof RecipeSchema>;
 
@@ -79,7 +107,7 @@ export const RECIPE_SYSTEM_PROMPT = `You write a practical home recipe for one p
 
 The user names a dish and may state ingredients and amounts they already have. Stated amounts are fixed: exactly that amount goes into the batch. Choose the remaining ingredients and their amounts, and the number of portions, so that one portion is as close as possible to the per-portion aim when one is given, giving priority to protein and then to calories. If the user states a number of portions or a size per portion, that overrides the aim. Set user_set_portions to true when the user's message fixes the number of portions or the size of one portion ("4 portions", "600 kcal each"), otherwise false.
 
-List every ingredient, including cooking fat and sauces, with its raw weight in grams for the whole batch and the calories and grams of protein of that whole amount. Convert spoons, cups and pieces to grams. Write the steps as short imperative sentences, eight at most. The note is one short sentence giving the reason the aim could not be met or the most important caveat, or an empty string if there is neither.
+List every ingredient, including cooking fat and sauces, with its raw weight in grams for the whole batch and the calories and grams of protein of that whole amount. Convert spoons, cups and pieces to grams. Grams are always given, because the nutrition is worked out from them. In addition, give the kitchen measure for any ingredient a cook would not weigh: spoons for sauces, pastes, oils, spices and other small amounts ("2 tbsp", "1 tsp"), and a count for things used whole ("4 eggs", "3 cloves", "2 spring onions"). Use tbsp and tsp, in halves or quarters where needed. Leave the measure as an empty string for ingredients that are weighed, such as meat, rice, vegetables by weight and anything the user gave in grams. Write the steps as short imperative sentences, eight at most. The note is one short sentence giving the reason the aim could not be met or the most important caveat, or an empty string if there is neither.
 
 If the message does not ask for something that can be cooked or prepared, set is_recipe to false and leave the lists empty. Always answer in English.`;
 
@@ -99,7 +127,8 @@ export function portionRecipe(recipe: Recipe): {
   portions: number;
   batch: PortionAim;
   portion: PortionAim;
-  items: Recipe["ingredients"];
+  // Weights and nutrition only: a spoon measure for the batch does not divide meaningfully.
+  items: { name: string; grams: number; calories: number; protein_g: number }[];
 } {
   const portions = Math.min(MAX_PORTIONS, Math.max(1, Math.round(recipe.portions)));
   const sum = (key: "calories" | "protein_g") =>

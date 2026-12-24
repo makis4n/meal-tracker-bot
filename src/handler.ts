@@ -21,11 +21,11 @@ import {
   aimError,
   mealAim,
   portionRecipe,
-  RecipeSchema,
   type MealAim,
   type PortionAim,
   type Recipe,
   type AfterRecipeKind,
+  readStoredRecipe,
 } from "./recipe";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "./telegram";
 import { addDays, formatClock, localDate, localMinutes, parseClock } from "./time";
@@ -607,8 +607,8 @@ function storedRecipe(row: store.RecipeRow): { request: string; recipe: Recipe }
   } catch {
     return null;
   }
-  const parsed = RecipeSchema.safeParse(json);
-  return parsed.success ? { request: row.request, recipe: parsed.data } : null;
+  const recipe = readStoredRecipe(json);
+  return recipe ? { request: row.request, recipe } : null;
 }
 
 /**

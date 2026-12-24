@@ -104,7 +104,7 @@ export function formatRecipeReply(input: {
   portions: number;
   portion: Macros;
   batch: Macros;
-  ingredients: { name: string; grams: number }[];
+  ingredients: { name: string; grams: number; measure?: string }[];
   steps: string[];
   note: string;
   aim: Macros | null;
@@ -121,7 +121,10 @@ export function formatRecipeReply(input: {
     `Whole batch: ${kcal(batch.calories)} kcal, ${grams(batch.protein_g)} g protein`,
     "",
     "Ingredients (whole batch, raw weights)",
-    ...input.ingredients.map((item) => `• ${item.name}, ${grams(item.grams)} g`),
+    ...input.ingredients.map(
+      (item) =>
+        `• ${item.name}, ${grams(item.grams)} g${item.measure ? ` (${item.measure})` : ""}`,
+    ),
     "",
     "Method",
     ...input.steps.map((step, i) => `${i + 1}. ${step}`),
