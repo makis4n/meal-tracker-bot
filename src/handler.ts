@@ -651,12 +651,11 @@ async function cookRecipe(
     target && clock(deps) - job.startedAt <= ADJUST_ONLY_WITHIN_MS
       ? await adjustToAim(job.request, first, target, message, deps)
       : first;
-  const { portions, batch, portion, items } = portionRecipe(recipe);
+  const { portions, portion, items } = portionRecipe(recipe);
   const text = formatRecipeReply({
     title: recipe.title,
     portions,
     portion,
-    batch,
     ingredients: recipe.ingredients,
     steps: recipe.steps,
     note: recipe.note,

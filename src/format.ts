@@ -90,7 +90,6 @@ export function formatEstimateReply(input: {
  * @param input.title Name of the dish.
  * @param input.portions Number of portions the batch makes.
  * @param input.portion One portion's totals.
- * @param input.batch The whole batch's totals.
  * @param input.ingredients Ingredients with raw weights for the whole batch.
  * @param input.steps Method, in order.
  * @param input.note Caveat, or an empty string.
@@ -103,7 +102,6 @@ export function formatRecipeReply(input: {
   title: string;
   portions: number;
   portion: Macros;
-  batch: Macros;
   ingredients: { name: string; grams: number; measure?: string }[];
   steps: string[];
   note: string;
@@ -113,12 +111,13 @@ export function formatRecipeReply(input: {
   missedAim?: boolean;
   updated?: boolean;
 }): string {
-  const { portion, batch, aim } = input;
-  const aimText = aim ? ` (aim ${kcal(aim.calories)} kcal, ${grams(aim.protein_g)} g)` : "";
+  const { portion, aim } = input;
+  // Protein is shown in whole grams here; the stored portion keeps its decimal.
+  const whole = (value: number) => Math.round(value).toLocaleString("en-US");
+  const aimText = aim ? ` (aim ${kcal(aim.calories)} kcal, ${whole(aim.protein_g)} g)` : "";
   return [
     input.updated ? `Updated: ${input.title}` : input.title,
-    `Makes ${input.portions} ${input.portions === 1 ? "portion" : "portions"}. Each: ${kcal(portion.calories)} kcal, ${grams(portion.protein_g)} g protein${aimText}`,
-    `Whole batch: ${kcal(batch.calories)} kcal, ${grams(batch.protein_g)} g protein`,
+    `Makes ${input.portions} ${input.portions === 1 ? "portion" : "portions"}. Each: ${kcal(portion.calories)} kcal, ${whole(portion.protein_g)} g protein${aimText}`,
     "",
     "Ingredients (whole batch, raw weights)",
     ...input.ingredients.map(

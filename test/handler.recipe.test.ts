@@ -102,7 +102,7 @@ describe("/recipe request", () => {
 });
 
 describe("/recipe reply", () => {
-  it("replies to the command with the portion, batch, ingredients, method and note", async () => {
+  it("replies to the command with the portion, ingredients, method and note", async () => {
     const { send, estimator, telegram } = createBot();
     await send({ text: "/goal 2200 150" });
     estimator.willCook(friedRice);
@@ -113,8 +113,7 @@ describe("/recipe reply", () => {
       replyTo: 2,
       text: [
         "Kimchi fried rice with chicken",
-        "Makes 4 portions. Each: 582 kcal, 54.7 g protein (aim 733 kcal, 50 g)",
-        "Whole batch: 2,328 kcal, 218.7 g protein",
+        "Makes 4 portions. Each: 582 kcal, 55 g protein (aim 733 kcal, 50 g)",
         "",
         "Ingredients (whole batch, raw weights)",
         "• Chicken breast, 840 g",
