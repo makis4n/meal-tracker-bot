@@ -155,7 +155,7 @@ describe("formatTotalsLine", () => {
 });
 
 describe("formatEstimateReply", () => {
-  const reply = (itemCount: number, note = "", source = "") =>
+  const reply = (itemCount: number, note = "") =>
     formatEstimateReply({
       meal: {
         description: "Feast",
@@ -169,7 +169,6 @@ describe("formatEstimateReply", () => {
         })),
         confidence: "low",
         note,
-        source,
       },
       dayLabel: "Today",
       totals: { calories: 3100, protein_g: 120 },
@@ -193,18 +192,6 @@ describe("formatEstimateReply", () => {
     expect(reply(1)).toContain("\nConfidence: low.\n");
   });
 
-  it.each([
-    ["a note", "Portion unclear.", "Confidence: low. Portion unclear."],
-    ["no note", "", "Confidence: low."],
-  ])("puts the source directly after the confidence line with %s", (_label, note, line) => {
-    expect(reply(1, note, "https://example.com/menu")).toContain(
-      `\n${line}\nSource: https://example.com/menu\n\n`,
-    );
-  });
-
-  it("has no source line without a source", () => {
-    expect(reply(1, "Portion unclear.")).not.toContain("Source:");
-  });
 
   it("lists all of 12 items", () => {
     const text = reply(12);

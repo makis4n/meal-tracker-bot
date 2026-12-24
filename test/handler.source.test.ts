@@ -23,16 +23,16 @@ async function withMeal(source: string) {
 const sourceUrls = async () => (await meals()).map((m) => m.source_url);
 
 describe("the source of a logged meal", () => {
-  it("is stored and shown directly after the confidence line", async () => {
+  it("is stored, and not shown in the reply", async () => {
     const { telegram } = await withMeal(URL);
 
     expect(await sourceUrls()).toEqual([URL]);
-    expect(telegram.lastText).toContain(
-      `\nConfidence: medium. Fries not included.\nSource: ${URL}\n\n`,
-    );
+    expect(telegram.lastText).toContain("\nConfidence: medium. Fries not included.\n\n");
+    expect(telegram.lastText).not.toContain("Source:");
+    expect(telegram.lastText).not.toContain(URL);
   });
 
-  it.each(["", "not a url"])("is neither stored nor shown when it is %j", async (source) => {
+  it.each(["", "not a url"])("is not stored when it is %j", async (source) => {
     const { telegram } = await withMeal(source);
 
     expect(await sourceUrls()).toEqual([null]);
@@ -54,8 +54,7 @@ describe("correcting a meal that has a source", () => {
 
     expect(estimator.revisions[0]?.previous.source).toBe(URL);
     expect(await sourceUrls()).toEqual([stored]);
-    if (stored) expect(telegram.lastText).toContain(`\nSource: ${stored}\n`);
-    else expect(telegram.lastText).not.toContain("Source:");
+    expect(telegram.lastText).not.toContain("Source:");
   });
 
   it("by a follow-up message passes the stored source on", async () => {

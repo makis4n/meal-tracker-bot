@@ -936,7 +936,6 @@ async function replyWithEstimate(
       ...estimate,
       calories: values.calories,
       protein_g: values.protein_g,
-      source: values.source_url ?? "",
     },
     dayLabel: dayLabel(date, localDate(message.date, deps.config.timeZone)),
     totals: await store.totalsForDate(deps.db, chatId, date),
