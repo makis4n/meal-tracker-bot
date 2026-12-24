@@ -39,6 +39,20 @@ export interface Estimator {
    * Write a recipe for what the user asked for, with portions sized to `aim` if there is one.
    */
   recipe(input: { request: string; aim: PortionAim | null }): Promise<Recipe>;
+  /** Change the amounts of a recipe whose `portion` missed `aim`, so that it comes closer. */
+  adjustRecipe(input: {
+    request: string;
+    recipe: Recipe;
+    portion: PortionAim;
+    aim: PortionAim;
+  }): Promise<Recipe>;
+  /** Apply the change the user asked for to a recipe written for `request`. */
+  reviseRecipe(input: {
+    request: string;
+    recipe: Recipe;
+    change: string;
+    aim: PortionAim | null;
+  }): Promise<Recipe>;
 }
 
 /** A failed estimate. `reason` is a short machine-readable code meant for logs. */
@@ -62,6 +76,8 @@ Drinks that contain calories count. If there is no food or drink to log, set is_
 
 // A recipe is a longer answer than an estimate, so it gets more than the client's timeout.
 const RECIPE_TIMEOUT_MS = 50_000;
+// An adjustment follows a first call while the webhook is still waiting, so it gets less.
+const ADJUST_TIMEOUT_MS = 30_000;
 
 type Effort = NonNullable<Anthropic.Beta.BetaOutputConfig["effort"]>;
 type ImageMediaType = Anthropic.Beta.BetaBase64ImageSource["media_type"];
@@ -73,6 +89,9 @@ const IMAGE_MEDIA_TYPES: readonly ImageMediaType[] = [
   "image/gif",
   "image/webp",
 ];
+
+const perPortionAim = (aim: PortionAim | null) =>
+  `Per-portion aim: ${aim ? `${aim.calories} kcal and ${aim.protein_g} g protein` : "none"}.`;
 
 function toEstimateError(error: unknown): unknown {
   if (error instanceof Anthropic.AuthenticationError) return new EstimateError("auth", error.message);
@@ -117,6 +136,7 @@ export function createEstimator(opts: {
     content: Anthropic.Beta.BetaContentBlockParam[],
     system: string,
     timeout?: number,
+    effortOverride?: Effort,
   ): Promise<z.infer<Schema>> {
     let response;
     try {
@@ -127,7 +147,7 @@ export function createEstimator(opts: {
           betas: ["server-side-fallback-2026-07-01"],
           // A safety-classifier decline is retried server-side on the recommended model.
           fallbacks: "default",
-          output_config: { effort, format: betaZodOutputFormat(schema) },
+          output_config: { effort: effortOverride ?? effort, format: betaZodOutputFormat(schema) },
           system,
           messages: [{ role: "user", content }],
         },
@@ -194,13 +214,50 @@ Decide what the message is. If it corrects, renames or adjusts the meal above, f
     },
 
     recipe({ request: wanted, aim }) {
-      const aimLine = aim ? `${aim.calories} kcal and ${aim.protein_g} g protein` : "none";
       return request(
         RecipeSchema,
-        [{ type: "text", text: `${wanted}\nPer-portion aim: ${aimLine}.` }],
+        [{ type: "text", text: `${wanted}\n${perPortionAim(aim)}` }],
         RECIPE_SYSTEM_PROMPT,
         RECIPE_TIMEOUT_MS,
       );
+    },
+
+    adjustRecipe({ request: wanted, recipe, portion, aim }) {
+      const content: Anthropic.Beta.BetaContentBlockParam[] = [
+        {
+          type: "text",
+          text: `The user's request: ${wanted}
+
+${perPortionAim(aim)}
+
+This is the current recipe. Its amounts are for the whole batch:
+${JSON.stringify(recipe)}
+
+Summed by the app, one portion currently comes to ${portion.calories} kcal and ${portion.protein_g} g protein.
+
+Change ingredient amounts, and the number of portions only if that is needed, so that one portion comes within 10% of the aim, protein first. Amounts the user stated in the request stay exactly as they are. Keep the dish, title and steps unless an amount change requires a step to change. Return the full recipe.`,
+        },
+      ];
+      return request(RecipeSchema, content, RECIPE_SYSTEM_PROMPT, ADJUST_TIMEOUT_MS, "low");
+    },
+
+    reviseRecipe({ request: wanted, recipe, change, aim }) {
+      const content: Anthropic.Beta.BetaContentBlockParam[] = [
+        {
+          type: "text",
+          text: `The user's request: ${wanted}
+
+${perPortionAim(aim)}
+
+This is the current recipe. Its amounts are for the whole batch:
+${JSON.stringify(recipe)}
+
+The user asks for this change: ${change}
+
+Return the full updated recipe, changing only what the change requires and what must follow from it (amounts, portions, steps). Amounts the user fixed in the original request stay fixed unless the change says otherwise. Set user_set_portions to true if the change, or the original request, fixes the number of portions or the size of a portion. If the message is not a change that can be applied to this recipe, set is_recipe to false.`,
+        },
+      ];
+      return request(RecipeSchema, content, RECIPE_SYSTEM_PROMPT, RECIPE_TIMEOUT_MS);
     },
   };
 }

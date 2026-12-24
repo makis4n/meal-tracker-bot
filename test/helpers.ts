@@ -69,6 +69,10 @@ export class FakeEstimator implements Estimator {
   private followUps: (FollowUp | Error)[] = [];
   recipes: Parameters<Estimator["recipe"]>[0][] = [];
   private cookings: (Recipe | Error)[] = [];
+  recipeRevisions: Parameters<Estimator["reviseRecipe"]>[0][] = [];
+  private recipeChanges: (Recipe | Error)[] = [];
+  recipeAdjustments: Parameters<Estimator["adjustRecipe"]>[0][] = [];
+  private adjustments: (Recipe | Error)[] = [];
 
   willReturn(...results: (MealEstimate | Error)[]) {
     this.script.push(...results);
@@ -101,6 +105,31 @@ export class FakeEstimator implements Estimator {
     this.recipes.push(input);
     const result = this.cookings.shift();
     if (!result) throw new Error("FakeEstimator has no scripted recipe left");
+    if (result instanceof Error) throw result;
+    return result;
+  }
+
+  /** Script the answers to replies that change a recipe. */
+  willRevise(...results: (Recipe | Error)[]) {
+    this.recipeChanges.push(...results);
+  }
+
+  async reviseRecipe(input: Parameters<Estimator["reviseRecipe"]>[0]) {
+    this.recipeRevisions.push(input);
+    const result = this.recipeChanges.shift();
+    if (!result) throw new Error("FakeEstimator has no scripted recipe change left");
+    if (result instanceof Error) throw result;
+    return result;
+  }
+
+  /** Script the answers to adjustments. Unscripted ones return the recipe unchanged. */
+  willAdjust(...results: (Recipe | Error)[]) {
+    this.adjustments.push(...results);
+  }
+
+  async adjustRecipe(input: Parameters<Estimator["adjustRecipe"]>[0]) {
+    this.recipeAdjustments.push(input);
+    const result = this.adjustments.shift() ?? input.recipe;
     if (result instanceof Error) throw result;
     return result;
   }
@@ -142,7 +171,7 @@ export const notAMeal: MealEstimate = {
 };
 
 /** A bot wired to the real test database and fake Telegram and Claude. */
-export function createBot() {
+export function createBot(now?: () => number) {
   const telegram = new FakeTelegram();
   const estimator = new FakeEstimator();
   const deps: Deps = {
@@ -150,6 +179,7 @@ export function createBot() {
     telegram,
     estimator,
     config: { allowedUserId: OWNER, timeZone: "Europe/Stockholm", defaultSummaryMinutes: 21 * 60 },
+    now,
   };
   let nextId = 1;
 
@@ -195,7 +225,15 @@ export const links = () =>
 
 export async function rowCounts() {
   const counts: Record<string, number> = {};
-  const tables = ["meals", "meal_messages", "targets", "processed_updates", "saved_meals", "recipes"];
+  const tables = [
+    "meals",
+    "meal_messages",
+    "targets",
+    "processed_updates",
+    "saved_meals",
+    "recipes",
+    "recipe_messages",
+  ];
   for (const table of tables) {
     const [row] = await rows<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`);
     counts[table] = row?.n ?? -1;
@@ -210,4 +248,5 @@ export const NOTHING_STORED = {
   processed_updates: 0,
   saved_meals: 0,
   recipes: 0,
+  recipe_messages: 0,
 };

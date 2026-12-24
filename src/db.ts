@@ -37,7 +37,7 @@ export type SavedMealRow = MealUpdate & {
 export interface RecipeRow {
   id: number;
   chat_id: number;
-  /** The owner's /recipe message. */
+  /** The owner's /recipe message, or the reply that changed an earlier recipe. */
   request_message_id: number;
   /** The bot's recipe message. */
   reply_message_id: number;
@@ -49,6 +49,10 @@ export interface RecipeRow {
   calories: number;
   protein_g: number;
   items_json: string;
+  /** What was asked for, with any later changes. Null for recipes too old to change. */
+  request: string | null;
+  /** The whole batch as a `Recipe`. Null for recipes too old to change. */
+  recipe_json: string | null;
 }
 
 export type NewRecipe = Omit<RecipeRow, "id">;
@@ -640,8 +644,8 @@ export async function insertRecipe(db: D1Database, recipe: NewRecipe): Promise<v
   await db
     .prepare(
       `INSERT INTO recipes (chat_id, request_message_id, reply_message_id, created_at, title,
-         portions, calories, protein_g, items_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         portions, calories, protein_g, items_json, request, recipe_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       recipe.chat_id,
@@ -653,12 +657,15 @@ export async function insertRecipe(db: D1Database, recipe: NewRecipe): Promise<v
       recipe.calories,
       recipe.protein_g,
       recipe.items_json,
+      recipe.request,
+      recipe.recipe_json,
     )
     .run();
 }
 
 /**
- * Find the recipe a Telegram message belongs to: the request or the bot's reply.
+ * Find the recipe a Telegram message belongs to: the request, the bot's reply, or a message
+ * linked to it afterwards with `linkRecipeMessage`.
  *
  * @param db Database.
  * @param chatId Chat id.
@@ -672,10 +679,35 @@ export async function findRecipeByMessage(
 ): Promise<RecipeRow | null> {
   return db
     .prepare(
-      "SELECT * FROM recipes WHERE chat_id = ? AND (request_message_id = ? OR reply_message_id = ?)",
+      `SELECT * FROM recipes WHERE chat_id = ?1 AND (
+         request_message_id = ?2 OR reply_message_id = ?2 OR id IN (
+           SELECT recipe_id FROM recipe_messages WHERE chat_id = ?1 AND message_id = ?2))
+       ORDER BY id DESC LIMIT 1`,
     )
-    .bind(chatId, messageId, messageId)
+    .bind(chatId, messageId)
     .first<RecipeRow>();
+}
+
+/**
+ * Tie another Telegram message to a recipe. An existing link for the message is kept.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param messageId Message id within the chat.
+ * @param recipeId Recipe id.
+ */
+export async function linkRecipeMessage(
+  db: D1Database,
+  chatId: number,
+  messageId: number,
+  recipeId: number,
+): Promise<void> {
+  await db
+    .prepare(
+      "INSERT OR IGNORE INTO recipe_messages (chat_id, message_id, recipe_id) VALUES (?, ?, ?)",
+    )
+    .bind(chatId, messageId, recipeId)
+    .run();
 }
 
 /**

@@ -24,6 +24,8 @@ const NOT_A_RECIPE =
   "I couldn't turn that into a recipe. Name a dish, and optionally the ingredients you have.";
 const NOT_TIED = "That message isn't tied to a logged meal or a recipe.";
 const NO_TARGETS = "No targets set, so portions are not sized to a goal. /goal 2200 150 sets them.";
+const CHANGE_HINT = "Reply with a change, for example: make it 6 portions.";
+const MISSED_AIM = "Could not get within 10% of your aim with these ingredients.";
 const SAVE_HINT = "Reply /save <name> to keep one portion as a saved meal.";
 
 /** Sums to 2,328.1 kcal and 218.73 g protein, so 582 kcal and 54.7 g in each of 4 portions. */
@@ -39,6 +41,7 @@ const friedRice: Recipe = {
   ],
   steps: ["Cook the rice.", "Fry the chicken.", "Add the kimchi and rice."],
   note: "Day-old rice works best.",
+  user_set_portions: false,
 };
 
 /** One portion of `friedRice`. */
@@ -126,6 +129,8 @@ describe("/recipe reply", () => {
         "",
         "Note: Day-old rice works best.",
         "",
+        MISSED_AIM,
+        CHANGE_HINT,
         SAVE_HINT,
       ].join("\n"),
     });
@@ -148,7 +153,7 @@ describe("/recipe reply", () => {
     const { telegram } = await withRecipe();
 
     expect(telegram.lastText).not.toContain("(aim");
-    expect(telegram.lastText.split("\n").slice(-2)).toEqual([NO_TARGETS, SAVE_HINT]);
+    expect(telegram.lastText.split("\n").slice(-3)).toEqual([NO_TARGETS, CHANGE_HINT, SAVE_HINT]);
   });
 });
 
@@ -346,6 +351,8 @@ describe("saving a recipe portion", () => {
       calories: 100,
       protein_g: 5,
       items_json: "[]",
+      request: null,
+      recipe_json: null,
     });
 
     await send({ text: "/save x", reply_to_message: replyTo(1000) });
@@ -358,7 +365,7 @@ describe("saving a recipe portion", () => {
 });
 
 describe("messages around a recipe", () => {
-  const CHANGE = "To change a recipe, send /recipe again with what you want different.";
+  const CHANGE = "To change the recipe, reply to it with what you want different.";
 
   /** A lunch at 11:50 Stockholm time, then a recipe at noon. */
   async function lunchThenRecipe() {
@@ -412,13 +419,14 @@ describe("messages around a recipe", () => {
     expect(await meals()).toHaveLength(3);
   });
 
-  it("points a text reply to a recipe at /recipe instead of treating it as a correction", async () => {
+  it("treats a text reply to a recipe as a change to it, not as a meal correction", async () => {
     const bot = await lunchThenRecipe();
+    bot.estimator.willRevise({ ...friedRice, portions: 6 });
     const recipeMessage = bot.telegram.sent.at(-1)!.messageId;
 
     await bot.send({ text: "make it 6 portions", reply_to_message: bot.replyTo(recipeMessage) });
 
-    expect(bot.telegram.lastText).toBe(CHANGE);
+    expect(bot.telegram.lastText).toContain("Updated: Kimchi fried rice with chicken\nMakes 6 portions.");
     expect(bot.estimator.revisions).toEqual([]);
     expect(await meals()).toMatchObject([{ description: "Lunch" }]);
   });

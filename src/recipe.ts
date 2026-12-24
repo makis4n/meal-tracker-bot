@@ -11,6 +11,7 @@ export const RecipeSchema = z.object({
   ),
   steps: z.array(z.string()),
   note: z.string(),
+  user_set_portions: z.boolean(),
 });
 
 export type Recipe = z.infer<typeof RecipeSchema>;
@@ -58,9 +59,25 @@ export function mealAim(
   };
 }
 
+/** How far off its aim, as a fraction, a portion may be before it counts as missing it. */
+export const AIM_TOLERANCE = 0.1;
+
+/**
+ * How far a portion is from its aim.
+ *
+ * @param portion What one portion comes to.
+ * @param aim What it should come to, with calories above zero.
+ * @returns The larger of the relative calorie and protein errors. Protein counts as no error
+ *   when its aim is zero.
+ */
+export function aimError(portion: PortionAim, aim: PortionAim): number {
+  const relative = (key: "calories" | "protein_g") => Math.abs(portion[key] - aim[key]) / aim[key];
+  return Math.max(relative("calories"), aim.protein_g === 0 ? 0 : relative("protein_g"));
+}
+
 export const RECIPE_SYSTEM_PROMPT = `You write a practical home recipe for one person who tracks calories and protein.
 
-The user names a dish and may state ingredients and amounts they already have. Stated amounts are fixed: exactly that amount goes into the batch. Choose the remaining ingredients and their amounts, and the number of portions, so that one portion is as close as possible to the per-portion aim when one is given, giving priority to protein and then to calories. If the user states a number of portions or a size per portion, that overrides the aim.
+The user names a dish and may state ingredients and amounts they already have. Stated amounts are fixed: exactly that amount goes into the batch. Choose the remaining ingredients and their amounts, and the number of portions, so that one portion is as close as possible to the per-portion aim when one is given, giving priority to protein and then to calories. If the user states a number of portions or a size per portion, that overrides the aim. Set user_set_portions to true when the user's message fixes the number of portions or the size of one portion ("4 portions", "600 kcal each"), otherwise false.
 
 List every ingredient, including cooking fat and sauces, with its raw weight in grams for the whole batch and the calories and grams of protein of that whole amount. Convert spoons, cups and pieces to grams. Write the steps as short imperative sentences, eight at most. The note is one short sentence giving the reason the aim could not be met or the most important caveat, or an empty string if there is neither.
 

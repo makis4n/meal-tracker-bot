@@ -58,3 +58,23 @@ describe("0006_plan", () => {
     ]);
   });
 });
+
+describe("0007_recipe_revisions", () => {
+  it("leaves the request and full recipe unset on existing recipes", async () => {
+    const split = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0007_"));
+    expect(split).toBeGreaterThan(0);
+    await reset();
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split));
+    await env.DB.prepare(
+      `INSERT INTO recipes (chat_id, request_message_id, reply_message_id, created_at, title,
+         portions, calories, protein_g, items_json)
+       VALUES (1, 1, 2, 0, 'Stew', 4, 500, 30, '[]')`,
+    ).run();
+
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+    expect(await rows("SELECT title, request, recipe_json FROM recipes")).toEqual([
+      { title: "Stew", request: null, recipe_json: null },
+    ]);
+  });
+});

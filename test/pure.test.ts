@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normaliseMealName, parseCommand, parseMealNumber } from "../src/commands";
 import { formatEstimateReply, formatTotalsLine, formatWeek, helpText } from "../src/format";
-import { mealAim, portionRecipe, type Recipe } from "../src/recipe";
+import { aimError, mealAim, portionRecipe, type Recipe } from "../src/recipe";
 import {
   addDays,
   formatClock,
@@ -235,6 +235,7 @@ describe("portionRecipe", () => {
     ],
     steps: [],
     note: "",
+    user_set_portions: false,
   });
 
   it("sums the ingredients unrounded, then rounds one portion's totals", () => {
@@ -333,7 +334,34 @@ describe("mealAim", () => {
   });
 });
 
+describe("aimError", () => {
+  const AIM = { calories: 1000, protein_g: 50 };
+
+  it.each([
+    ["an exact match", 1000, 50, 0],
+    ["calories over", 1200, 50, 0.2],
+    ["calories under", 800, 50, 0.2],
+    ["protein over", 1000, 65, 0.3],
+    ["protein under", 1000, 35, 0.3],
+    ["calories further off than protein", 1400, 55, 0.4],
+    ["protein further off than calories", 1100, 25, 0.5],
+  ])("measures %s as a fraction of the aim", (_label, calories, protein_g, error) => {
+    expect(aimError({ calories, protein_g }, AIM)).toBeCloseTo(error);
+  });
+
+  it.each([0, 80])("counts %i g of protein as no error against a protein aim of 0", (protein_g) => {
+    expect(aimError({ calories: 1100, protein_g }, { calories: 1000, protein_g: 0 })).toBeCloseTo(
+      0.1,
+    );
+  });
+});
+
 describe("helpText", () => {
+  it("says a recipe can be changed by replying, and uses no HTML characters but bold tags", () => {
+    expect(helpText()).toContain("\nReply to a recipe with a change, for example: make it 6 portions.\n");
+    expect(helpText().replace(/<\/?b>/g, "")).not.toMatch(/[<>&]/);
+  });
+
   it("has a Recipes section that shows how to ask for one", () => {
     expect(helpText()).toContain(
       "\n<b>Recipes</b>\n/recipe kimchi fried rice 840g chicken breast - ",

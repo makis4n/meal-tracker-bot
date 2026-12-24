@@ -10,6 +10,7 @@ const recipe: Recipe = {
   ingredients: [{ name: "Rice", grams: 100, calories: 360, protein_g: 7 }],
   steps: ["Boil the rice."],
   note: "",
+  user_set_portions: false,
 };
 
 /** Answer the Messages API with `recipe`. */
@@ -47,5 +48,65 @@ describe("recipe request", () => {
         { role: "user", content: [{ type: "text", text: `rice\nPer-portion aim: ${aimText}.` }] },
       ],
     });
+  });
+});
+
+describe("recipe adjustment and change requests", () => {
+  const estimator = () =>
+    createEstimator({ apiKey: "test", model: "test-model", effort: "high" });
+  const aim = { calories: 733, protein_g: 50 };
+
+  /** The text of a request body that has exactly one user message with one text block. */
+  function onlyText(body: unknown): string {
+    const { messages } = body as {
+      messages: { role: string; content: { type: string; text: string }[] }[];
+    };
+    expect(messages).toMatchObject([{ role: "user", content: [{ type: "text" }] }]);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.content).toHaveLength(1);
+    return messages[0]!.content[0]!.text;
+  }
+
+  it("asks for an adjustment at low effort with the request, aim, recipe and portion", async () => {
+    const calls = stubMessages();
+
+    const result = await estimator().adjustRecipe({
+      request: "rice",
+      recipe,
+      portion: { calories: 360, protein_g: 7 },
+      aim,
+    });
+
+    expect(result).toEqual(recipe);
+    expect(calls[0]?.body).toMatchObject({
+      system: RECIPE_SYSTEM_PROMPT,
+      output_config: { effort: "low" },
+    });
+    const text = onlyText(calls[0]?.body);
+    expect(text).toContain("The user's request: rice\n");
+    expect(text).toContain("Per-portion aim: 733 kcal and 50 g protein.");
+    expect(text).toContain(JSON.stringify(recipe));
+    expect(text).toContain(
+      "Summed by the app, one portion currently comes to 360 kcal and 7 g protein.",
+    );
+  });
+
+  it.each([
+    [aim, "733 kcal and 50 g protein"],
+    [null, "none"],
+  ])("asks for a change at the configured effort with the aim %j", async (given, aimText) => {
+    const calls = stubMessages();
+
+    await estimator().reviseRecipe({ request: "rice", recipe, change: "no salt", aim: given });
+
+    expect(calls[0]?.body).toMatchObject({
+      system: RECIPE_SYSTEM_PROMPT,
+      output_config: { effort: "high" },
+    });
+    const text = onlyText(calls[0]?.body);
+    expect(text).toContain("The user's request: rice\n");
+    expect(text).toContain(`Per-portion aim: ${aimText}.`);
+    expect(text).toContain(JSON.stringify(recipe));
+    expect(text).toContain("The user asks for this change: no salt\n");
   });
 });

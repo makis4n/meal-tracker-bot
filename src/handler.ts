@@ -16,7 +16,16 @@ import {
   formatWeek,
   helpText,
 } from "./format";
-import { mealAim, portionRecipe, type MealAim } from "./recipe";
+import {
+  AIM_TOLERANCE,
+  aimError,
+  mealAim,
+  portionRecipe,
+  RecipeSchema,
+  type MealAim,
+  type PortionAim,
+  type Recipe,
+} from "./recipe";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "./telegram";
 import { addDays, formatClock, localDate, localMinutes, parseClock } from "./time";
 
@@ -30,12 +39,14 @@ export interface Deps {
     /** Summary time, in minutes after local midnight, for a chat that has not chosen one. */
     defaultSummaryMinutes: number;
   };
+  /** Clock in milliseconds. Defaults to `Date.now`. */
+  now?: () => number;
 }
 
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 const NOT_A_MEAL = "I couldn't find a meal in that. Send a photo, or describe what you ate.";
-const CHANGE_RECIPE = "To change a recipe, send /recipe again with what you want different.";
-const NOT_A_MEAL_AFTER_RECIPE = `I couldn't find a meal in that. ${CHANGE_RECIPE}`;
+const NOT_A_MEAL_AFTER_RECIPE =
+  "I couldn't find a meal in that. To change the recipe, reply to it with what you want different.";
 const COMMAND_IN_CAPTION =
   "Commands don't work as a photo caption. Send the command as a text message, or send the photo with a normal caption.";
 const ESTIMATE_FAILED =
@@ -59,6 +70,13 @@ const RECIPE_USAGE =
 const RECIPE_FAILED = "Couldn't make that recipe. Try again, or word it differently.";
 const NOT_A_RECIPE =
   "I couldn't turn that into a recipe. Name a dish, and optionally the ingredients you have.";
+const CHANGE_FAILED = "Couldn't change that recipe. Try again, or word it differently.";
+const CHANGE_NOT_APPLIED =
+  "I couldn't apply that to the recipe. Say what to change, for example: make it 6 portions.";
+const TOO_OLD_TO_CHANGE =
+  "That recipe is too old to change. Send /recipe again with what you want.";
+// The webhook must answer in bounded time, so a slow first recipe call gets no second one.
+const ADJUST_ONLY_WITHIN_MS = 30_000;
 const PLAN_USAGE =
   "Usage: /plan 3 sets how many main meals you eat a day (1 to 8). /plan alone shows your plan.";
 const DAILY_USAGE =
@@ -150,12 +168,14 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
     // (undone, or never a meal) would add a meal the owner did not eat.
     if (meal) {
       await correctMeal(meal, message.text, message, deps);
-    } else if (
-      await store.findRecipeByMessage(deps.db, chatId, message.reply_to_message.message_id)
-    ) {
-      await reply(message, CHANGE_RECIPE, deps);
     } else {
-      await reply(message, NO_MEAL_TO_CORRECT, deps);
+      const recipe = await store.findRecipeByMessage(
+        deps.db,
+        chatId,
+        message.reply_to_message.message_id,
+      );
+      if (recipe) await changeRecipe(recipe, message.text, message, deps);
+      else await reply(message, NO_MEAL_TO_CORRECT, deps);
     }
   }
 }
@@ -491,20 +511,111 @@ async function loadPlan(
 
 /** Reply with a recipe sized to the chat's plan, and keep it so a portion can be saved. */
 async function makeRecipe(request: string, message: TelegramMessage, deps: Deps): Promise<void> {
-  const chatId = message.chat.id;
-  const { aim, reason } = (await loadPlan(deps.db, chatId)).result;
-  const recipe = await tryEstimate(
+  const startedAt = clock(deps);
+  const plan = (await loadPlan(deps.db, message.chat.id)).result;
+  await cookRecipe(
+    {
+      request,
+      plan,
+      startedAt,
+      run: () => deps.estimator.recipe({ request, aim: plan.aim }),
+      failed: RECIPE_FAILED,
+      unusable: NOT_A_RECIPE,
+    },
     message,
     deps,
-    () => deps.estimator.recipe({ request, aim }),
-    undefined,
-    RECIPE_FAILED,
   );
-  if (!recipe) return;
-  if (!recipe.is_recipe || recipe.ingredients.length === 0) {
-    await reply(message, NOT_A_RECIPE, deps);
+}
+
+/** Reply with a changed version of a recipe, kept alongside the one it was made from. */
+async function changeRecipe(
+  row: store.RecipeRow,
+  change: string,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  const startedAt = clock(deps);
+  const previous = storedRecipe(row);
+  if (!previous) {
+    await reply(message, TOO_OLD_TO_CHANGE, deps);
     return;
   }
+  const { request, recipe } = previous;
+  const plan = (await loadPlan(deps.db, message.chat.id)).result;
+  await cookRecipe(
+    {
+      request: `${request}\nChange: ${change}`,
+      plan,
+      startedAt,
+      run: () => deps.estimator.reviseRecipe({ request, recipe, change, aim: plan.aim }),
+      failed: CHANGE_FAILED,
+      unusable: CHANGE_NOT_APPLIED,
+      updated: true,
+      // The failure message says to try again, so a reply to it, or to the change that
+      // failed, must reach this recipe again.
+      onNoRecipe: async (answerId) => {
+        await store.linkRecipeMessage(deps.db, message.chat.id, message.message_id, row.id);
+        await store.linkRecipeMessage(deps.db, message.chat.id, answerId, row.id);
+      },
+    },
+    message,
+    deps,
+  );
+}
+
+/** The request and full recipe kept with a row, or null if it has none that can be read. */
+function storedRecipe(row: store.RecipeRow): { request: string; recipe: Recipe } | null {
+  if (row.request === null || row.recipe_json === null) return null;
+  let json: unknown;
+  try {
+    json = JSON.parse(row.recipe_json);
+  } catch {
+    return null;
+  }
+  const parsed = RecipeSchema.safeParse(json);
+  return parsed.success ? { request: row.request, recipe: parsed.data } : null;
+}
+
+/**
+ * Get a recipe from the model, bring it closer to the aim if needed, reply with it and store it.
+ * `request` is stored with the recipe. `failed` is sent if the call fails, `unusable` if what
+ * comes back is not a recipe.
+ */
+async function cookRecipe(
+  job: {
+    request: string;
+    plan: MealAim;
+    startedAt: number;
+    run: () => Promise<Recipe>;
+    failed: string;
+    unusable: string;
+    updated?: boolean;
+    /** Called with the id of the bot's answer when no recipe could be produced. */
+    onNoRecipe?: (answerId: number) => Promise<void>;
+  },
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  await showTyping(message, deps);
+  let first: Recipe | null = null;
+  try {
+    first = await job.run();
+  } catch (error) {
+    const reason = error instanceof EstimateError ? error.reason : "unexpected";
+    console.error(`Estimate failed (${reason})`, error);
+  }
+  if (!first || !isUsable(first)) {
+    const sent = await reply(message, first ? job.unusable : job.failed, deps);
+    await job.onNoRecipe?.(sent.message_id);
+    return;
+  }
+  const { aim, reason } = job.plan;
+  // Portions the user chose are theirs to keep, even when they miss the aim.
+  const target = first.user_set_portions ? null : aim;
+  const recipe =
+    target && clock(deps) - job.startedAt <= ADJUST_ONLY_WITHIN_MS
+      ? await adjustToAim(job.request, first, target, message, deps)
+      : first;
   const { portions, batch, portion, items } = portionRecipe(recipe);
   const text = formatRecipeReply({
     title: recipe.title,
@@ -516,10 +627,12 @@ async function makeRecipe(request: string, message: TelegramMessage, deps: Deps)
     note: recipe.note,
     aim,
     noAimReason: reason,
+    missedAim: target !== null && aimError(portion, target) > AIM_TOLERANCE,
+    updated: job.updated,
   });
   const sent = await reply(message, text, deps);
   await store.insertRecipe(deps.db, {
-    chat_id: chatId,
+    chat_id: message.chat.id,
     request_message_id: message.message_id,
     reply_message_id: sent.message_id,
     created_at: message.date,
@@ -528,7 +641,49 @@ async function makeRecipe(request: string, message: TelegramMessage, deps: Deps)
     calories: portion.calories,
     protein_g: portion.protein_g,
     items_json: JSON.stringify(items),
+    request: job.request,
+    recipe_json: JSON.stringify(recipe),
   });
+}
+
+/**
+ * If a portion misses the aim, ask once for corrected amounts. The original is returned
+ * unless the new recipe is closer, including when the call fails.
+ */
+async function adjustToAim(
+  request: string,
+  recipe: Recipe,
+  aim: PortionAim,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<Recipe> {
+  const { portion } = portionRecipe(recipe);
+  const error = aimError(portion, aim);
+  if (error <= AIM_TOLERANCE) return recipe;
+  await showTyping(message, deps);
+  try {
+    const adjusted = await deps.estimator.adjustRecipe({ request, recipe, portion, aim });
+    const closer = isUsable(adjusted) && aimError(portionRecipe(adjusted).portion, aim) < error;
+    return closer ? adjusted : recipe;
+  } catch (failure) {
+    console.error("Recipe adjustment failed", failure);
+    return recipe;
+  }
+}
+
+function isUsable(recipe: Recipe): boolean {
+  return recipe.is_recipe && recipe.ingredients.length > 0;
+}
+
+function clock(deps: Deps): number {
+  return (deps.now ?? Date.now)();
+}
+
+async function showTyping(message: TelegramMessage, deps: Deps): Promise<void> {
+  // The indicator is cosmetic, so its failure must not lose the meal.
+  await deps.telegram
+    .sendChatAction(message.chat.id, "typing")
+    .catch((error: unknown) => console.error("sendChatAction failed", error));
 }
 
 /**
@@ -544,10 +699,7 @@ async function tryEstimate<T>(
   correcting?: store.MealRow,
   failed = ESTIMATE_FAILED,
 ): Promise<T | null> {
-  // The indicator is cosmetic, so its failure must not lose the meal.
-  await deps.telegram
-    .sendChatAction(message.chat.id, "typing")
-    .catch((error: unknown) => console.error("sendChatAction failed", error));
+  await showTyping(message, deps);
   try {
     return await run();
   } catch (error) {

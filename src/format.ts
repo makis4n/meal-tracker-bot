@@ -95,6 +95,8 @@ export function formatEstimateReply(input: {
  * @param input.steps Method, in order.
  * @param input.note Caveat, or an empty string.
  * @param input.aim What a portion was aimed at, or null if there was no aim.
+ * @param input.missedAim Whether to say that the portion could not be brought close to the aim.
+ * @param input.updated Whether this is a changed version of an earlier recipe.
  * @returns The message text.
  */
 export function formatRecipeReply(input: {
@@ -108,11 +110,13 @@ export function formatRecipeReply(input: {
   aim: Macros | null;
   /** Why there is no aim. Without it, a missing aim is explained as missing targets. */
   noAimReason?: "no_targets" | "daily_covers_target" | null;
+  missedAim?: boolean;
+  updated?: boolean;
 }): string {
   const { portion, batch, aim } = input;
   const aimText = aim ? ` (aim ${kcal(aim.calories)} kcal, ${grams(aim.protein_g)} g)` : "";
   return [
-    input.title,
+    input.updated ? `Updated: ${input.title}` : input.title,
     `Makes ${input.portions} ${input.portions === 1 ? "portion" : "portions"}. Each: ${kcal(portion.calories)} kcal, ${grams(portion.protein_g)} g protein${aimText}`,
     `Whole batch: ${kcal(batch.calories)} kcal, ${grams(batch.protein_g)} g protein`,
     "",
@@ -130,6 +134,8 @@ export function formatRecipeReply(input: {
             ? "Your daily items already cover your calorie target, so portions are not sized to a goal."
             : "No targets set, so portions are not sized to a goal. /goal 2200 150 sets them.",
         ]),
+    ...(input.missedAim ? ["Could not get within 10% of your aim with these ingredients."] : []),
+    "Reply with a change, for example: make it 6 portions.",
     "Reply /save <name> to keep one portion as a saved meal.",
   ].join("\n");
 }
@@ -330,6 +336,7 @@ export function helpText(): string {
     "",
     "<b>Recipes</b>",
     "/recipe kimchi fried rice 840g chicken breast - a recipe with portions sized to your targets",
+    "Reply to a recipe with a change, for example: make it 6 portions.",
     "Reply /save kimchi fried rice to keep one portion as a saved meal.",
     "",
     "<b>Settings</b>",
