@@ -65,13 +65,14 @@ export function localMinutes(date: Date, timeZone: string): number {
 }
 
 /**
- * Parse a time of day such as "21", "7:30" or "21:05".
+ * Parse a time of day. The colon is optional: "21", "7:30", "730", "21:05" and "2105" all work.
+ * One or two digits are an hour; with three or four, the last two are the minutes.
  *
  * @param text Text to parse.
  * @returns Minutes since midnight, or null if the text is not a valid 24-hour time.
  */
 export function parseClock(text: string): number | null {
-  const match = /^(\d{1,2})(?::(\d{2}))?$/.exec(text);
+  const match = /^(\d{1,2})(?::?(\d{2}))?$/.exec(text);
   if (!match) return null;
   const hours = Number(match[1]);
   const minutes = Number(match[2] ?? "0");

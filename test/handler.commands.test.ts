@@ -172,25 +172,18 @@ describe("/week", () => {
 });
 
 describe("/summary", () => {
-  const USAGE = "Usage: /summary 20:30 (24-hour clock), /summary off, or /summary on";
+  const USAGE =
+    "Usage: /summary 2030 sets the time (24-hour clock; 20:30 works too). /summary alone turns it off or on.";
   const settings = () =>
     rows("SELECT summary_minutes, summary_enabled, last_summary_date FROM chat_settings");
 
-  it("shows the default time when none was chosen", async () => {
-    const { send, telegram } = createBot();
-
-    await send({ text: "/summary" });
-
-    expect(telegram.lastText).toBe(
-      "The daily summary is sent at 21:00 (Europe/Stockholm time), on days with at least one meal.",
-    );
-  });
-
   it.each([
     ["20:30", 1230, "20:30"],
+    ["2030", 1230, "20:30"],
+    ["730", 450, "07:30"],
     ["7", 420, "07:00"],
-    ["23:59", 1439, "23:59"],
-  ])("sets a later time today to %s", async (input, minutes, shown) => {
+    ["2359", 1439, "23:59"],
+  ])("sets a later time today from %s", async (input, minutes, shown) => {
     const { send, telegram } = createBot();
 
     await send({ text: `/summary ${input}`, date: at("2026-12-21T04:00:00Z") });
@@ -205,7 +198,7 @@ describe("/summary", () => {
     const { send, telegram } = createBot();
 
     // Sent at 12:00 Stockholm time.
-    await send({ text: "/summary 11:30" });
+    await send({ text: "/summary 1130" });
 
     expect(telegram.lastText).toBe("Daily summary set to 11:30, starting tomorrow.");
     expect(await settings()).toMatchObject([
@@ -213,30 +206,46 @@ describe("/summary", () => {
     ]);
   });
 
-  it("shows the chosen time afterwards", async () => {
+  it("turns the summary off when sent alone, since it is on by default", async () => {
     const { send, telegram } = createBot();
-    await send({ text: "/summary 20:30" });
 
     await send({ text: "/summary" });
 
-    expect(telegram.lastText).toContain("sent at 20:30 (Europe/Stockholm time)");
+    expect(telegram.lastText).toBe("Daily summary off. Send /summary to turn it back on.");
+    expect(await settings()).toMatchObject([{ summary_enabled: 0 }]);
   });
 
-  it("turns the summary off and on again, keeping the time", async () => {
+  it("turns it back on when sent again, at the default time", async () => {
     const { send, telegram } = createBot();
-    await send({ text: "/summary 20:30" });
-
-    await send({ text: "/summary off" });
-    expect(telegram.lastText).toBe("Daily summary off.");
     await send({ text: "/summary" });
-    expect(telegram.lastText).toBe("The daily summary is off. Send /summary on to turn it back on.");
 
-    await send({ text: "/summary ON" });
-    expect(telegram.lastText).toBe("Daily summary on, at 20:30.");
+    await send({ text: "/summary" });
+
+    expect(telegram.lastText).toBe("Daily summary on, at 21:00 (Europe/Stockholm time).");
+    expect(await settings()).toMatchObject([{ summary_enabled: 1 }]);
+  });
+
+  it("keeps the chosen time across off and on", async () => {
+    const { send, telegram } = createBot();
+    await send({ text: "/summary 2030" });
+
+    await send({ text: "/summary" });
+    await send({ text: "/summary" });
+
+    expect(telegram.lastText).toBe("Daily summary on, at 20:30 (Europe/Stockholm time).");
     expect(await settings()).toMatchObject([{ summary_minutes: 1230, summary_enabled: 1 }]);
   });
 
-  it.each(["24:00", "20:60", "8pm", "20.30", "-1", "20:30 extra", "off now"])(
+  it("turns the summary back on when a time is set while it is off", async () => {
+    const { send } = createBot();
+    await send({ text: "/summary" });
+
+    await send({ text: "/summary 2030" });
+
+    expect(await settings()).toMatchObject([{ summary_minutes: 1230, summary_enabled: 1 }]);
+  });
+
+  it.each(["2400", "24:00", "2060", "8pm", "20.30", "-1", "12345", "off", "on", "2030 extra"])(
     "rejects %s with the usage line and stores nothing",
     async (input) => {
       const { send, telegram } = createBot();

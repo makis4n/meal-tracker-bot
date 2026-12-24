@@ -36,7 +36,8 @@ const UNREADABLE_FILE = "I can't read that file. Send it as a photo instead.";
 const DOCUMENT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 // A message sent this soon after a meal may be a correction of it, even without a reply.
 const FOLLOW_UP_WINDOW_SECONDS = 60 * 60;
-const SUMMARY_USAGE = "Usage: /summary 20:30 (24-hour clock), /summary off, or /summary on";
+const SUMMARY_USAGE =
+  "Usage: /summary 2030 sets the time (24-hour clock; 20:30 works too). /summary alone turns it off or on.";
 const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
 
 /**
@@ -186,21 +187,15 @@ async function handleCommand(
     case "summary": {
       const settings = await store.getChatSettings(db, chatId);
       const current = settings?.summary_minutes ?? config.defaultSummaryMinutes;
-      const [arg, ...rest] = command.args.map((value) => value.toLowerCase());
+      const [arg, ...rest] = command.args;
       if (arg === undefined) {
+        // The bare command is a toggle; the reply always states the resulting state.
+        const turnOn = settings?.summary_enabled === 0;
+        await store.setSummaryEnabled(db, chatId, turnOn);
         await send(
-          settings?.summary_enabled === 0
-            ? "The daily summary is off. Send /summary on to turn it back on."
-            : `The daily summary is sent at ${formatClock(current)} (${config.timeZone} time), on days with at least one meal.`,
-        );
-        return;
-      }
-      if (rest.length === 0 && (arg === "off" || arg === "on")) {
-        await store.setSummaryEnabled(db, chatId, arg === "on");
-        await send(
-          arg === "on"
-            ? `Daily summary on, at ${formatClock(current)}.`
-            : "Daily summary off.",
+          turnOn
+            ? `Daily summary on, at ${formatClock(current)} (${config.timeZone} time).`
+            : "Daily summary off. Send /summary to turn it back on.",
         );
         return;
       }

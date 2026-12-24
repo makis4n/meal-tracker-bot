@@ -87,9 +87,8 @@ npx wrangler secret put ALLOWED_USER_ID
 | `/undo` | Remove the last logged meal |
 | `/goal` | Show daily targets |
 | `/goal 2200 150` | Set targets: kcal (500-10000) and protein in grams (10-500) |
-| `/summary` | Show when the daily summary is sent |
-| `/summary 20:30` | Set that time (24-hour clock, in `TIMEZONE`). A time that has already passed today starts tomorrow |
-| `/summary off`, `/summary on` | Stop or resume the daily summary |
+| `/summary` | Turn the daily summary off or on. The reply says which, and the time when it is on |
+| `/summary 2030` | Set its time (24-hour clock, in `TIMEZONE`) and turn it on. The colon is optional: `20`, `730`, `2030` and `20:30` all work. A time that has already passed today starts tomorrow |
 | `/id` | Show your Telegram user id |
 | `/help` | List the commands |
 
