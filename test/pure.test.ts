@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normaliseMealName, parseCommand, parseMealNumber } from "../src/commands";
-import { formatEstimateReply, formatTotalsLine, formatWeek } from "../src/format";
+import { formatEstimateReply, formatTotalsLine, formatWeek, helpText } from "../src/format";
+import { portionRecipe, type Recipe } from "../src/recipe";
 import {
   addDays,
   formatClock,
@@ -220,5 +221,66 @@ describe("parseClock and formatClock", () => {
     [1439, "23:59"],
   ])("formats %i minutes as %s", (minutes, text) => {
     expect(formatClock(minutes)).toBe(text);
+  });
+});
+
+describe("portionRecipe", () => {
+  const recipe = (portions: number): Recipe => ({
+    is_recipe: true,
+    title: "Stew",
+    portions,
+    ingredients: [
+      { name: "Beef", grams: 500, calories: 1000.4, protein_g: 100.26 },
+      { name: "Beans", grams: 250, calories: 300.4, protein_g: 20.33 },
+    ],
+    steps: [],
+    note: "",
+  });
+
+  it("sums the ingredients unrounded, then rounds one portion's totals", () => {
+    const { batch, portion } = portionRecipe(recipe(3));
+
+    expect(batch.calories).toBeCloseTo(1300.8);
+    expect(batch.protein_g).toBeCloseTo(120.59);
+    // 433.6 kcal and 40.197 g.
+    expect(portion).toEqual({ calories: 434, protein_g: 40.2 });
+  });
+
+  it("divides each ingredient, rounding calories whole and grams and protein to one decimal", () => {
+    expect(portionRecipe(recipe(3)).items).toEqual([
+      { name: "Beef", grams: 166.7, calories: 333, protein_g: 33.4 },
+      { name: "Beans", grams: 83.3, calories: 100, protein_g: 6.8 },
+    ]);
+  });
+
+  it.each([
+    [3.6, 4],
+    [1, 1],
+    [0, 1],
+    [-2, 1],
+    [24, 24],
+    [100, 24],
+  ])("treats %d portions as %i", (given, used) => {
+    const result = portionRecipe(recipe(given));
+
+    expect(result.portions).toBe(used);
+    expect(result.portion.calories).toBe(Math.round(1300.8 / used));
+  });
+
+  it("totals zero for no ingredients", () => {
+    expect(portionRecipe({ ...recipe(2), ingredients: [] })).toEqual({
+      portions: 2,
+      batch: { calories: 0, protein_g: 0 },
+      portion: { calories: 0, protein_g: 0 },
+      items: [],
+    });
+  });
+});
+
+describe("helpText", () => {
+  it("has a Recipes section that shows how to ask for one", () => {
+    expect(helpText()).toContain(
+      "\n<b>Recipes</b>\n/recipe kimchi fried rice 840g chicken breast - ",
+    );
   });
 });

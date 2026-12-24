@@ -32,6 +32,25 @@ export type SavedMealRow = MealUpdate & {
   created_at: number;
 };
 
+export interface RecipeRow {
+  id: number;
+  chat_id: number;
+  /** The owner's /recipe message. */
+  request_message_id: number;
+  /** The bot's recipe message. */
+  reply_message_id: number;
+  /** Unix seconds. */
+  created_at: number;
+  title: string;
+  portions: number;
+  /** One portion, as are `protein_g` and `items_json`. */
+  calories: number;
+  protein_g: number;
+  items_json: string;
+}
+
+export type NewRecipe = Omit<RecipeRow, "id">;
+
 export interface Totals {
   calories: number;
   protein_g: number;
@@ -547,4 +566,66 @@ export async function markSummaryHandled(db: D1Database, chatId: number, date: s
     )
     .bind(chatId, date)
     .run();
+}
+
+/**
+ * Store a recipe.
+ *
+ * @param db Database.
+ * @param recipe Recipe to insert.
+ */
+export async function insertRecipe(db: D1Database, recipe: NewRecipe): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO recipes (chat_id, request_message_id, reply_message_id, created_at, title,
+         portions, calories, protein_g, items_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      recipe.chat_id,
+      recipe.request_message_id,
+      recipe.reply_message_id,
+      recipe.created_at,
+      recipe.title,
+      recipe.portions,
+      recipe.calories,
+      recipe.protein_g,
+      recipe.items_json,
+    )
+    .run();
+}
+
+/**
+ * Find the recipe a Telegram message belongs to: the request or the bot's reply.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param messageId Message id within the chat.
+ * @returns The recipe, or null if the message belongs to none.
+ */
+export async function findRecipeByMessage(
+  db: D1Database,
+  chatId: number,
+  messageId: number,
+): Promise<RecipeRow | null> {
+  return db
+    .prepare(
+      "SELECT * FROM recipes WHERE chat_id = ? AND (request_message_id = ? OR reply_message_id = ?)",
+    )
+    .bind(chatId, messageId, messageId)
+    .first<RecipeRow>();
+}
+
+/**
+ * Load the newest recipe of a chat.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The recipe, or null if the chat has none.
+ */
+export async function getLatestRecipe(db: D1Database, chatId: number): Promise<RecipeRow | null> {
+  return db
+    .prepare("SELECT * FROM recipes WHERE chat_id = ? ORDER BY created_at DESC, id DESC LIMIT 1")
+    .bind(chatId)
+    .first<RecipeRow>();
 }

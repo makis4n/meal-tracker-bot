@@ -284,7 +284,7 @@ describe("/summary", () => {
 
 describe("/save", () => {
   const USAGE =
-    "Usage: /save <name> (up to 40 characters, not just a number), as a reply to an estimate or right after logging a meal.";
+    "Usage: /save <name> (up to 40 characters, not just a number), as a reply to an estimate or a recipe, or right after one.";
 
   /** Two logged meals: oats (messages 1 and 1000), then a newer lunch. */
   async function withTwoMeals() {
@@ -334,7 +334,7 @@ describe("/save", () => {
 
     await send({ text: "/save oats", reply_to_message: replyTo(5555) });
 
-    expect(telegram.lastText).toBe("That message isn't tied to a logged meal.");
+    expect(telegram.lastText).toBe("That message isn't tied to a logged meal or a recipe.");
     expect(await savedMeals()).toEqual([]);
   });
 

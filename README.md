@@ -80,6 +80,7 @@ npx wrangler secret put ALLOWED_USER_ID
 - Or just describe what you ate, in English or Swedish.
 - To correct an estimate, send the correction as your next message ("that was a sticky toffee pudding", "the rice was 300 g"). Within an hour of the meal the bot works out whether your text corrects it or is something new, and a corrected meal is updated in place, never counted twice. Replying to the estimate, or to your original message, always corrects that meal, at any time.
 - Log a saved meal by sending its number or its name: it is logged instantly, without a model call. A saved meal is a snapshot of the meal it was saved from, so later corrections to that meal do not change it. Saved meals are numbered 1, 2, 3 in the order you saved them. Forgetting one moves the later ones down by a number, and the reply shows the new list.
+- Ask for a recipe with `/recipe` and a dish, optionally with what you have. Amounts you state are fixed, and weights are raw. Each portion aims for a third of your daily targets unless the message says otherwise ("4 portions", "600 kcal each"). A recipe is not logged as a meal; reply `/save <name>` to keep one portion as a saved meal.
 
 | Command | Effect |
 | --- | --- |
@@ -87,6 +88,7 @@ npx wrangler secret put ALLOWED_USER_ID
 | `/week` | The last 7 days and their average |
 | `/undo` | Remove the last logged meal |
 | `/save oats` | Save the last meal, or the one you reply to, under a name (up to 40 characters, not just a number). It gets the next number; saving the same name again keeps its number |
+| `/recipe kimchi fried rice 840g chicken breast` | A recipe with portions sized to your targets. Reply `/save <name>` to keep one portion |
 | `/meals` | List your saved meals with their numbers |
 | `/forget oats` or `/forget 2` | Delete a saved meal, by name or number. Later meals move down a number, and the reply lists the new numbering |
 | `/goal` | Show daily targets |

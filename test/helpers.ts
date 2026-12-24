@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import type { MealRow, SavedMealRow } from "../src/db";
 import type { Estimator, FollowUp, MealEstimate } from "../src/estimate";
 import { handleUpdate, type Deps } from "../src/handler";
+import type { Recipe } from "../src/recipe";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "../src/telegram";
 
 export const OWNER = 4242;
@@ -66,6 +67,8 @@ export class FakeEstimator implements Estimator {
   interpretations: Parameters<Estimator["interpret"]>[0][] = [];
   private script: (MealEstimate | Error)[] = [];
   private followUps: (FollowUp | Error)[] = [];
+  recipes: Parameters<Estimator["recipe"]>[0][] = [];
+  private cookings: (Recipe | Error)[] = [];
 
   willReturn(...results: (MealEstimate | Error)[]) {
     this.script.push(...results);
@@ -85,6 +88,19 @@ export class FakeEstimator implements Estimator {
     this.interpretations.push(input);
     const result = this.followUps.shift();
     if (!result) throw new Error("FakeEstimator has no scripted follow-up left");
+    if (result instanceof Error) throw result;
+    return result;
+  }
+
+  /** Script the answers to /recipe. */
+  willCook(...results: (Recipe | Error)[]) {
+    this.cookings.push(...results);
+  }
+
+  async recipe(input: Parameters<Estimator["recipe"]>[0]) {
+    this.recipes.push(input);
+    const result = this.cookings.shift();
+    if (!result) throw new Error("FakeEstimator has no scripted recipe left");
     if (result instanceof Error) throw result;
     return result;
   }
@@ -179,7 +195,8 @@ export const links = () =>
 
 export async function rowCounts() {
   const counts: Record<string, number> = {};
-  for (const table of ["meals", "meal_messages", "targets", "processed_updates", "saved_meals"]) {
+  const tables = ["meals", "meal_messages", "targets", "processed_updates", "saved_meals", "recipes"];
+  for (const table of tables) {
     const [row] = await rows<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`);
     counts[table] = row?.n ?? -1;
   }
@@ -192,4 +209,5 @@ export const NOTHING_STORED = {
   targets: 0,
   processed_updates: 0,
   saved_meals: 0,
+  recipes: 0,
 };

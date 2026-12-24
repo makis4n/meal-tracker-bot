@@ -6,12 +6,14 @@ import {
   formatDaySummary,
   formatEstimateReply,
   formatForgotReply,
+  formatRecipeReply,
   formatSavedMeals,
   formatSavedReply,
   formatTotalsLine,
   formatWeek,
   helpText,
 } from "./format";
+import { portionRecipe, type PortionAim } from "./recipe";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "./telegram";
 import { addDays, formatClock, localDate, localMinutes, parseClock } from "./time";
 
@@ -29,6 +31,10 @@ export interface Deps {
 
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 const NOT_A_MEAL = "I couldn't find a meal in that. Send a photo, or describe what you ate.";
+const CHANGE_RECIPE = "To change a recipe, send /recipe again with what you want different.";
+const NOT_A_MEAL_AFTER_RECIPE = `I couldn't find a meal in that. ${CHANGE_RECIPE}`;
+const COMMAND_IN_CAPTION =
+  "Commands don't work as a photo caption. Send the command as a text message, or send the photo with a normal caption.";
 const ESTIMATE_FAILED =
   "Couldn't estimate that one. Try again, or add a caption with what it is.";
 const CORRECTION_FAILED = "Couldn't apply that correction. Reply again to retry.";
@@ -43,8 +49,15 @@ const SUMMARY_USAGE =
   "Usage: /summary 2030 sets the time (24-hour clock). /summary alone turns it off or on.";
 const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
 const SAVE_USAGE =
-  "Usage: /save <name> (up to 40 characters, not just a number), as a reply to an estimate or right after logging a meal.";
+  "Usage: /save <name> (up to 40 characters, not just a number), as a reply to an estimate or a recipe, or right after one.";
 const FORGET_USAGE = "Usage: /forget <number or name>";
+const RECIPE_USAGE =
+  'Usage: /recipe kimchi fried rice 840g chicken breast. Add "4 portions" or "600 kcal each" to choose the portion size.';
+const RECIPE_FAILED = "Couldn't make that recipe. Try again, or word it differently.";
+const NOT_A_RECIPE =
+  "I couldn't turn that into a recipe. Name a dish, and optionally the ingredients you have.";
+// A recipe portion aims for this share of the daily targets. A per-chat setting will replace it.
+const DEFAULT_MAIN_MEALS = 3;
 
 /**
  * Handle one Telegram update.
@@ -71,6 +84,9 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
 
   if (message.text?.startsWith("/")) {
     await handleCommand(command, message, deps);
+  } else if (message.caption?.trimStart().startsWith("/")) {
+    // A captioned photo is otherwise logged as eaten, which is wrong for, say, "/recipe ...".
+    await reply(message, COMMAND_IN_CAPTION, deps);
   } else if (message.photo?.length) {
     const largest = message.photo.reduce((a, b) =>
       b.width * b.height > a.width * a.height ? b : a,
@@ -101,10 +117,19 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
       }
       const recent = await store.getLatestMeal(deps.db, chatId);
       const age = recent ? message.date - recent.logged_at : -1;
-      if (recent && age >= 0 && age <= FOLLOW_UP_WINDOW_SECONDS) {
+      // After a recipe, a message such as "make it 6 portions" is about the recipe. Offering it
+      // as a correction of the meal before the recipe could overwrite that meal.
+      const recipe = await store.getLatestRecipe(deps.db, chatId);
+      const recipeAge = recipe ? message.date - recipe.created_at : -1;
+      const afterRecipe =
+        recipe !== null &&
+        recipeAge >= 0 &&
+        recipeAge <= FOLLOW_UP_WINDOW_SECONDS &&
+        (!recent || recipe.created_at >= recent.logged_at);
+      if (recent && age >= 0 && age <= FOLLOW_UP_WINDOW_SECONDS && !afterRecipe) {
         await logFollowUp(recent, message.text, message, deps);
       } else {
-        await logText(message.text, message, deps);
+        await logText(message.text, message, deps, afterRecipe);
       }
       return;
     }
@@ -116,8 +141,15 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
     const meal = mealId === null ? null : await store.getMeal(deps.db, mealId);
     // A reply is meant as a correction. Logging it as a new meal when its target is gone
     // (undone, or never a meal) would add a meal the owner did not eat.
-    if (meal) await correctMeal(meal, message.text, message, deps);
-    else await reply(message, NO_MEAL_TO_CORRECT, deps);
+    if (meal) {
+      await correctMeal(meal, message.text, message, deps);
+    } else if (
+      await store.findRecipeByMessage(deps.db, chatId, message.reply_to_message.message_id)
+    ) {
+      await reply(message, CHANGE_RECIPE, deps);
+    } else {
+      await reply(message, NO_MEAL_TO_CORRECT, deps);
+    }
   }
 }
 
@@ -177,26 +209,28 @@ async function handleCommand(
         return;
       }
       let meal: store.MealRow | null;
+      let recipe: store.RecipeRow | null = null;
       if (message.reply_to_message) {
-        const mealId = await store.findMealByMessage(
-          db,
-          chatId,
-          message.reply_to_message.message_id,
-        );
+        const targetId = message.reply_to_message.message_id;
+        const mealId = await store.findMealByMessage(db, chatId, targetId);
         meal = mealId === null ? null : await store.getMeal(db, mealId);
-        if (!meal) {
-          await send("That message isn't tied to a logged meal.");
+        if (!meal) recipe = await store.findRecipeByMessage(db, chatId, targetId);
+        if (!meal && !recipe) {
+          await send("That message isn't tied to a logged meal or a recipe.");
           return;
         }
       } else {
         meal = await store.getLatestMeal(db, chatId);
-        if (!meal) {
-          await send("Nothing logged yet to save.");
-          return;
-        }
+        const latest = await store.getLatestRecipe(db, chatId);
+        if (latest && (!meal || latest.created_at >= meal.logged_at)) recipe = latest;
       }
-      const { replaced, number } = await store.saveMeal(db, chatId, name, meal, message.date);
-      await send(formatSavedReply(name, meal, replaced, number));
+      const source = recipe ? recipeValues(recipe) : meal;
+      if (!source) {
+        await send("Nothing logged yet to save.");
+        return;
+      }
+      const { replaced, number } = await store.saveMeal(db, chatId, name, source, message.date);
+      await send(formatSavedReply(name, source, replaced, number));
       return;
     }
     case "meals":
@@ -225,6 +259,16 @@ async function handleCommand(
           ? formatForgotReply(name, await store.listSavedMeals(db, chatId))
           : `No saved meal called "${name}". Send /meals for the list.`,
       );
+      return;
+    }
+    case "recipe": {
+      // Taken from the message text rather than the arguments, to keep its line breaks.
+      const request = (message.text ?? "").trim().replace(/^\S+\s*/, "");
+      if (!request) {
+        await send(RECIPE_USAGE);
+        return;
+      }
+      await makeRecipe(request, message, deps);
       return;
     }
     case "goal": {
@@ -308,9 +352,22 @@ async function logPhoto(fileId: string, message: TelegramMessage, deps: Deps): P
   if (estimate) await logMeal(estimate, "photo", message.caption ?? null, message, deps);
 }
 
-async function logText(text: string, message: TelegramMessage, deps: Deps): Promise<void> {
+async function logText(
+  text: string,
+  message: TelegramMessage,
+  deps: Deps,
+  afterRecipe = false,
+): Promise<void> {
   const estimate = await tryEstimate(message, deps, () => deps.estimator.estimate({ text }));
-  if (estimate) await logMeal(estimate, "text", text, message, deps);
+  if (!estimate) return;
+  await logMeal(
+    estimate,
+    "text",
+    text,
+    message,
+    deps,
+    afterRecipe ? NOT_A_MEAL_AFTER_RECIPE : NOT_A_MEAL,
+  );
 }
 
 /** Log a saved meal again. Its stored values are used as they are, without the model. */
@@ -367,16 +424,66 @@ async function logFollowUp(
   }
 }
 
+/** Reply with a recipe sized to the chat's targets, and keep it so a portion can be saved. */
+async function makeRecipe(request: string, message: TelegramMessage, deps: Deps): Promise<void> {
+  const chatId = message.chat.id;
+  const targets = await store.getTargets(deps.db, chatId);
+  const aim: PortionAim | null =
+    targets?.calories != null && targets.protein_g != null
+      ? {
+          calories: Math.round(targets.calories / DEFAULT_MAIN_MEALS),
+          protein_g: Math.round(targets.protein_g / DEFAULT_MAIN_MEALS),
+        }
+      : null;
+  const recipe = await tryEstimate(
+    message,
+    deps,
+    () => deps.estimator.recipe({ request, aim }),
+    undefined,
+    RECIPE_FAILED,
+  );
+  if (!recipe) return;
+  if (!recipe.is_recipe || recipe.ingredients.length === 0) {
+    await reply(message, NOT_A_RECIPE, deps);
+    return;
+  }
+  const { portions, batch, portion, items } = portionRecipe(recipe);
+  const text = formatRecipeReply({
+    title: recipe.title,
+    portions,
+    portion,
+    batch,
+    ingredients: recipe.ingredients,
+    steps: recipe.steps,
+    note: recipe.note,
+    aim,
+  });
+  const sent = await reply(message, text, deps);
+  await store.insertRecipe(deps.db, {
+    chat_id: chatId,
+    request_message_id: message.message_id,
+    reply_message_id: sent.message_id,
+    created_at: message.date,
+    title: recipe.title,
+    portions,
+    calories: portion.calories,
+    protein_g: portion.protein_g,
+    items_json: JSON.stringify(items),
+  });
+}
+
 /**
  * Show "typing", run the estimate, and tell the chat if it fails (returning null).
  * `correcting` is the meal being corrected, if any: the failure messages are linked to it,
- * so a retry sent as a reply to them still corrects that meal.
+ * so a retry sent as a reply to them still corrects that meal. `failed` is what the chat is
+ * told when there is no meal being corrected.
  */
 async function tryEstimate<T>(
   message: TelegramMessage,
   deps: Deps,
   run: () => Promise<T>,
   correcting?: store.MealRow,
+  failed = ESTIMATE_FAILED,
 ): Promise<T | null> {
   // The indicator is cosmetic, so its failure must not lose the meal.
   await deps.telegram
@@ -392,7 +499,7 @@ async function tryEstimate<T>(
       const sent = await reply(message, CORRECTION_FAILED, deps);
       await store.linkMessage(deps.db, message.chat.id, sent.message_id, correcting.id);
     } else {
-      await reply(message, ESTIMATE_FAILED, deps);
+      await reply(message, failed, deps);
     }
     return null;
   }
@@ -404,9 +511,10 @@ async function logMeal(
   userText: string | null,
   message: TelegramMessage,
   deps: Deps,
+  notAMeal = NOT_A_MEAL,
 ): Promise<void> {
   if (!estimate.is_meal) {
-    await reply(message, NOT_A_MEAL, deps);
+    await reply(message, notAMeal, deps);
     return;
   }
   const chatId = message.chat.id;
@@ -496,6 +604,21 @@ function mealValues(estimate: MealEstimate): store.MealUpdate {
     confidence: estimate.confidence,
     note: estimate.note,
     items_json: JSON.stringify(estimate.items),
+  };
+}
+
+/** The saved-meal values for one portion of a recipe. */
+function recipeValues(recipe: store.RecipeRow): store.MealUpdate {
+  return {
+    description: recipe.title,
+    calories: recipe.calories,
+    protein_g: recipe.protein_g,
+    confidence: "medium",
+    note:
+      recipe.portions === 1
+        ? "One portion of a recipe."
+        : `One of ${recipe.portions} portions of a recipe.`,
+    items_json: recipe.items_json,
   };
 }
 

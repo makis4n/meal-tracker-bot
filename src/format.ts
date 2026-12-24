@@ -84,6 +84,50 @@ export function formatEstimateReply(input: {
 }
 
 /**
+ * Reply for a recipe.
+ *
+ * @param input.title Name of the dish.
+ * @param input.portions Number of portions the batch makes.
+ * @param input.portion One portion's totals.
+ * @param input.batch The whole batch's totals.
+ * @param input.ingredients Ingredients with raw weights for the whole batch.
+ * @param input.steps Method, in order.
+ * @param input.note Caveat, or an empty string.
+ * @param input.aim What a portion was aimed at, or null if no targets are set.
+ * @returns The message text.
+ */
+export function formatRecipeReply(input: {
+  title: string;
+  portions: number;
+  portion: Macros;
+  batch: Macros;
+  ingredients: { name: string; grams: number }[];
+  steps: string[];
+  note: string;
+  aim: Macros | null;
+}): string {
+  const { portion, batch, aim } = input;
+  const aimText = aim ? ` (aim ${kcal(aim.calories)} kcal, ${grams(aim.protein_g)} g)` : "";
+  return [
+    input.title,
+    `Makes ${input.portions} ${input.portions === 1 ? "portion" : "portions"}. Each: ${kcal(portion.calories)} kcal, ${grams(portion.protein_g)} g protein${aimText}`,
+    `Whole batch: ${kcal(batch.calories)} kcal, ${grams(batch.protein_g)} g protein`,
+    "",
+    "Ingredients (whole batch, raw weights)",
+    ...input.ingredients.map((item) => `• ${item.name}, ${grams(item.grams)} g`),
+    "",
+    "Method",
+    ...input.steps.map((step, i) => `${i + 1}. ${step}`),
+    "",
+    ...(input.note ? [`Note: ${input.note}`, ""] : []),
+    ...(aim
+      ? []
+      : ["No targets set, so portions are not sized to a goal. /goal 2200 150 sets them."]),
+    "Reply /save <name> to keep one portion as a saved meal.",
+  ].join("\n");
+}
+
+/**
  * Today's meals and totals, used by /today and the evening summary.
  *
  * @param meals Today's meals in order.
@@ -209,6 +253,10 @@ export function helpText(): string {
     "/meals - list them with their numbers",
     "Send a number or a name to log one again.",
     "/forget oats - delete one, by name or number",
+    "",
+    "<b>Recipes</b>",
+    "/recipe kimchi fried rice 840g chicken breast - a recipe with portions sized to your targets",
+    "Reply /save kimchi rice to keep one portion as a saved meal.",
     "",
     "<b>Settings</b>",
     "/goal 2200 150 - set daily calorie and protein targets",

@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { RECIPE_SYSTEM_PROMPT, RecipeSchema, type PortionAim, type Recipe } from "./recipe";
 
 // No totals on purpose: the code sums the items rather than trusting model arithmetic.
 export const MealEstimateSchema = z.object({
@@ -34,6 +35,10 @@ export interface Estimator {
    * or describes a new one, and estimate accordingly.
    */
   interpret(input: { text: string; previous: MealEstimate; minutesAgo: number }): Promise<FollowUp>;
+  /**
+   * Write a recipe for what the user asked for, with portions sized to `aim` if there is one.
+   */
+  recipe(input: { request: string; aim: PortionAim | null }): Promise<Recipe>;
 }
 
 /** A failed estimate. `reason` is a short machine-readable code meant for logs. */
@@ -54,6 +59,9 @@ Anything the user states, such as weights, ingredients, brand, cooking method or
 Give one item per distinct food, each with its weight in grams, calories and grams of protein. The description is a short name for the whole meal, about six words at most. Confidence reflects mostly how sure you are about portion sizes. The note is one short sentence naming the biggest uncertainty, or an empty string if there is none.
 
 Drinks that contain calories count. If there is no food or drink to log, set is_meal to false and leave the items empty. The user may write in English or Swedish; always answer in English.`;
+
+// A recipe is a longer answer than an estimate, so it gets more than the client's timeout.
+const RECIPE_TIMEOUT_MS = 50_000;
 
 type Effort = NonNullable<Anthropic.Beta.BetaOutputConfig["effort"]>;
 type ImageMediaType = Anthropic.Beta.BetaBase64ImageSource["media_type"];
@@ -93,7 +101,7 @@ function toEstimateError(error: unknown): unknown {
  * @param opts.apiKey Anthropic API key.
  * @param opts.model Model id.
  * @param opts.effort Effort level; anything unrecognised falls back to "medium".
- * @returns The estimator. Both methods throw EstimateError when the API call
+ * @returns The estimator. Its methods throw EstimateError when the API call
  *   fails or yields no usable output.
  */
 export function createEstimator(opts: {
@@ -107,19 +115,25 @@ export function createEstimator(opts: {
   async function request<Schema extends z.ZodType>(
     schema: Schema,
     content: Anthropic.Beta.BetaContentBlockParam[],
+    system: string,
+    timeout?: number,
   ): Promise<z.infer<Schema>> {
     let response;
     try {
-      response = await client.beta.messages.parse({
-        model: opts.model,
-        max_tokens: 16000,
-        betas: ["server-side-fallback-2026-07-01"],
-        // A safety-classifier decline is retried server-side on the recommended model.
-        fallbacks: "default",
-        output_config: { effort, format: betaZodOutputFormat(schema) },
-        system: SYSTEM_PROMPT,
-        messages: [{ role: "user", content }],
-      });
+      response = await client.beta.messages.parse(
+        {
+          model: opts.model,
+          max_tokens: 16000,
+          betas: ["server-side-fallback-2026-07-01"],
+          // A safety-classifier decline is retried server-side on the recommended model.
+          fallbacks: "default",
+          output_config: { effort, format: betaZodOutputFormat(schema) },
+          system,
+          messages: [{ role: "user", content }],
+        },
+        // The SDK rejects a `timeout` key that is present but undefined.
+        timeout === undefined ? undefined : { timeout },
+      );
     } catch (error) {
       throw toEstimateError(error);
     }
@@ -146,11 +160,11 @@ export function createEstimator(opts: {
         type: "text",
         text: text ? `What the user wrote about this meal: ${text}` : "Estimate this meal.",
       });
-      return request(MealEstimateSchema, content);
+      return request(MealEstimateSchema, content, SYSTEM_PROMPT);
     },
 
     revise(previous, correction) {
-      return request(MealEstimateSchema, [
+      const content: Anthropic.Beta.BetaContentBlockParam[] = [
         {
           type: "text",
           text: `This is the current estimate for a meal:
@@ -160,11 +174,12 @@ The user's correction: ${correction}
 
 Return the full updated estimate, keeping unaffected items as they were. If the message is not a correction you can apply to this meal, set is_meal to false.`,
         },
-      ]);
+      ];
+      return request(MealEstimateSchema, content, SYSTEM_PROMPT);
     },
 
     interpret({ text, previous, minutesAgo }) {
-      return request(FollowUpSchema, [
+      const content: Anthropic.Beta.BetaContentBlockParam[] = [
         {
           type: "text",
           text: `The user logged this meal ${minutesAgo} minutes ago:
@@ -174,7 +189,18 @@ They have now sent this message, not as a reply to anything: ${text}
 
 Decide what the message is. If it corrects, renames or adjusts the meal above, for example by saying what the food really was, changing a portion, or adding something that was part of that meal, set target to "previous_meal" and return the full updated estimate for that meal, keeping unaffected items as they were. If it describes something else they ate or drank, set target to "new_meal" and return an estimate of only the new food. If it is neither, set target to "new_meal" and is_meal to false with empty items.`,
         },
-      ]);
+      ];
+      return request(FollowUpSchema, content, SYSTEM_PROMPT);
+    },
+
+    recipe({ request: wanted, aim }) {
+      const aimLine = aim ? `${aim.calories} kcal and ${aim.protein_g} g protein` : "none";
+      return request(
+        RecipeSchema,
+        [{ type: "text", text: `${wanted}\nPer-portion aim: ${aimLine}.` }],
+        RECIPE_SYSTEM_PROMPT,
+        RECIPE_TIMEOUT_MS,
+      );
     },
   };
 }
