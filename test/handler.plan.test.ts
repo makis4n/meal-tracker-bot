@@ -23,7 +23,7 @@ const PLAN_HINT =
   "/plan 4 changes the number of meals. /daily shake marks a saved meal you have every day.";
 const NOTHING_DAILY = "Nothing is marked as daily.";
 const COVERED = "Your daily items already cover your calorie target, so there is no aim per meal.";
-const NO_TARGETS = "No targets set, so there is no aim per meal. /goal 2200 150 sets them.";
+const NO_TARGETS = "No targets set, so there is no aim per meal. /goal 1950 150 sets them.";
 const DEFAULT_AIM = "Each main meal aims for 733 kcal and 50 g protein.";
 const MARKED = '"shake" now counts as something you have every day.';
 const UNMARKED = '"shake" no longer counts as something you have every day.';
@@ -383,7 +383,7 @@ describe("/recipe with a plan", () => {
   const COVERED_RECIPE =
     "Your daily items already cover your calorie target, so portions are not sized to a goal.";
   const NO_TARGETS_RECIPE =
-    "No targets set, so portions are not sized to a goal. /goal 2200 150 sets them.";
+    "No targets set, so portions are not sized to a goal. /goal 1950 150 sets them.";
   const rice: Recipe = {
     is_recipe: true,
     title: "Rice",

@@ -23,7 +23,7 @@ const FAILED = "Couldn't make that recipe. Try again, or word it differently.";
 const NOT_A_RECIPE =
   "I couldn't turn that into a recipe. Name a dish, and optionally the ingredients you have.";
 const NOT_TIED = "That message isn't tied to a logged meal or a recipe.";
-const NO_TARGETS = "No targets set, so portions are not sized to a goal. /goal 2200 150 sets them.";
+const NO_TARGETS = "No targets set, so portions are not sized to a goal. /goal 1950 150 sets them.";
 const HINT = "Reply with a change, or /save <name> to keep one portion.";
 const MISSED_AIM = "Could not get within 10% of your aim with these ingredients.";
 

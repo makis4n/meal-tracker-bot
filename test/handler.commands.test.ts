@@ -716,7 +716,7 @@ describe("other commands", () => {
     "/save breakfast",
     "/meals",
     "/forget breakfast",
-    "/goal 2200 150",
+    "/goal 1950 150",
     "/summary 2030",
     "/summary",
   ])("lists %s in the help text", async (usage) => {

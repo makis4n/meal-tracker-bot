@@ -139,7 +139,7 @@ export function formatRecipeReply(input: {
       : [
           input.noAimReason === "daily_covers_target"
             ? "Your daily items already cover your calorie target, so portions are not sized to a goal."
-            : "No targets set, so portions are not sized to a goal. /goal 2200 150 sets them.",
+            : "No targets set, so portions are not sized to a goal. /goal 1950 150 sets them.",
         ]),
     ...(input.missedAim ? [MISSED_AIM] : []),
     "Reply with a change, or /save <name> to keep one portion.",
@@ -275,7 +275,7 @@ export function formatPlan(mainMeals: number, daily: DailyMeal[], result: MealAi
   let aimLine: string;
   if (result.aim) aimLine = aimSentence(result.aim);
   else if (result.reason === "daily_covers_target") aimLine = DAILY_COVERS_TARGET;
-  else aimLine = "No targets set, so there is no aim per meal. /goal 2200 150 sets them.";
+  else aimLine = "No targets set, so there is no aim per meal. /goal 1950 150 sets them.";
   return [
     `${mainMeals} main ${mainMeals === 1 ? "meal" : "meals"} a day.`,
     dailyLine(daily),
@@ -370,7 +370,7 @@ export function helpText(): string {
     "Reply /save kimchi fried rice to keep one portion as a saved meal.",
     "",
     "<b>Settings</b>",
-    "/goal 2200 150 - set daily calorie and protein targets",
+    "/goal 1950 150 - set daily calorie and protein targets",
     "/plan 3 - set how many main meals you eat a day",
     "/daily shake - count a saved meal as something you have every day",
     "/summary 2030 - set the time of the daily summary",

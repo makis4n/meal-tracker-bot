@@ -93,7 +93,7 @@ npx wrangler secret put ALLOWED_USER_ID
 | `/meals` | List your saved meals with their numbers |
 | `/forget breakfast` or `/forget 2` | Delete a saved meal, by name or number. Later meals move down a number, and the reply lists the new numbering |
 | `/goal` | Show daily targets |
-| `/goal 2200 150` | Set targets: kcal (500-10000) and protein in grams (10-500) |
+| `/goal 1950 150` | Set targets: kcal (500-10000) and protein in grams (10-500) |
 | `/plan` | Show your number of main meals, what you have every day, and what each main meal aims for |
 | `/plan 3` | Set how many main meals you eat a day (1 to 8) |
 | `/daily` | List the saved meals you have every day |
