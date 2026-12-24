@@ -78,3 +78,23 @@ describe("0007_recipe_revisions", () => {
     ]);
   });
 });
+
+describe("0009_meal_source", () => {
+  it("leaves the source unset on existing meals", async () => {
+    const split = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0009_"));
+    expect(split).toBeGreaterThan(0);
+    await reset();
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split));
+    await env.DB.prepare(
+      `INSERT INTO meals (chat_id, local_date, logged_at, source, description, calories,
+         protein_g, confidence, items_json)
+       VALUES (1, '2026-12-21', 0, 'text', 'Stew', 500, 30, 'medium', '[]')`,
+    ).run();
+
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+    expect(await rows("SELECT description, source_url FROM meals")).toEqual([
+      { description: "Stew", source_url: null },
+    ]);
+  });
+});

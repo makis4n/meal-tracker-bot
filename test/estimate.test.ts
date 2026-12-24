@@ -36,7 +36,7 @@ describe("recipe request", () => {
   ])("sends the recipe prompt and the aim %j as text only", async (aim, aimText) => {
     const calls = stubMessages();
     // Created after the stub, because the client keeps the fetch it was built with.
-    const estimator = createEstimator({ apiKey: "test", model: "test-model", effort: "medium" });
+    const estimator = createEstimator({ apiKey: "test", model: "test-model", effort: "medium", webSearch: false, timeZone: "Europe/Stockholm" });
 
     const result = await estimator.recipe({ request: "rice", aim });
 
@@ -53,7 +53,7 @@ describe("recipe request", () => {
 
 describe("recipe adjustment and change requests", () => {
   const estimator = () =>
-    createEstimator({ apiKey: "test", model: "test-model", effort: "high" });
+    createEstimator({ apiKey: "test", model: "test-model", effort: "high", webSearch: false, timeZone: "Europe/Stockholm" });
   const aim = { calories: 733, protein_g: 50 };
 
   /** The text of a request body that has exactly one user message with one text block. */
@@ -144,7 +144,7 @@ describe("routing a message sent after a recipe", () => {
           })
         : undefined,
     );
-    const estimator = createEstimator({ apiKey: "test", model: "test-model", effort: "high" });
+    const estimator = createEstimator({ apiKey: "test", model: "test-model", effort: "high", webSearch: false, timeZone: "Europe/Stockholm" });
 
     const kind = await estimator.routeAfterRecipe({
       text: "no egg",
@@ -187,7 +187,7 @@ describe("routing a message sent after a short answer", () => {
           })
         : undefined,
     );
-    const estimator = createEstimator({ apiKey: "test", model: "test-model", effort: "high" });
+    const estimator = createEstimator({ apiKey: "test", model: "test-model", effort: "high", webSearch: false, timeZone: "Europe/Stockholm" });
 
     await estimator.routeAfterRecipe({
       text: "courgette",

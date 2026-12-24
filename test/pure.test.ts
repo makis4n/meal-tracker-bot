@@ -22,6 +22,7 @@ import {
   localMinutes,
   parseClock,
 } from "../src/time";
+import { sourceUrl } from "../src/estimate";
 import { at } from "./helpers";
 
 const ZONE = "Europe/Stockholm";
@@ -110,6 +111,33 @@ describe("parseMealNumber", () => {
   });
 });
 
+describe("sourceUrl", () => {
+  /** An https address of exactly `length` characters. */
+  const ofLength = (length: number) => "https://example.com/".padEnd(length, "a");
+
+  it.each(["https://example.com/menu", "http://example.com", ofLength(300)])(
+    "accepts %s",
+    (source) => {
+      expect(sourceUrl(source)).toBe(source);
+    },
+  );
+
+  it.each([
+    "",
+    "example.com",
+    "https://",
+    "ftp://x",
+    "javascript:alert(1)",
+    ofLength(301),
+    "https://example.com/a menu",
+    " https://example.com",
+    "https://example.com\n",
+    "https://example.com\nToday: 0 kcal",
+  ])("rejects %j", (source) => {
+    expect(sourceUrl(source)).toBeNull();
+  });
+});
+
 describe("formatTotalsLine", () => {
   it("shows totals alone without targets, with thousands separators", () => {
     expect(formatTotalsLine("Today", { calories: 12345.4, protein_g: 80.25 }, null)).toBe(
@@ -127,7 +155,7 @@ describe("formatTotalsLine", () => {
 });
 
 describe("formatEstimateReply", () => {
-  const reply = (itemCount: number, note = "") =>
+  const reply = (itemCount: number, note = "", source = "") =>
     formatEstimateReply({
       meal: {
         description: "Feast",
@@ -141,6 +169,7 @@ describe("formatEstimateReply", () => {
         })),
         confidence: "low",
         note,
+        source,
       },
       dayLabel: "Today",
       totals: { calories: 3100, protein_g: 120 },
@@ -162,6 +191,19 @@ describe("formatEstimateReply", () => {
 
   it("leaves no trailing space when the note is empty", () => {
     expect(reply(1)).toContain("\nConfidence: low.\n");
+  });
+
+  it.each([
+    ["a note", "Portion unclear.", "Confidence: low. Portion unclear."],
+    ["no note", "", "Confidence: low."],
+  ])("puts the source directly after the confidence line with %s", (_label, note, line) => {
+    expect(reply(1, note, "https://example.com/menu")).toContain(
+      `\n${line}\nSource: https://example.com/menu\n\n`,
+    );
+  });
+
+  it("has no source line without a source", () => {
+    expect(reply(1, "Portion unclear.")).not.toContain("Source:");
   });
 
   it("lists all of 12 items", () => {
@@ -369,6 +411,12 @@ describe("aimError", () => {
 });
 
 describe("helpText", () => {
+  it("says that naming a restaurant or brand looks up its figures", () => {
+    expect(helpText()).toContain(
+      "\nName a restaurant or brand and I'll look up its published figures.\n",
+    );
+  });
+
   it("says a recipe can be changed by replying, and uses no HTML characters but bold tags", () => {
     expect(helpText()).toContain("\nReply to a recipe with a change, for example: make it 6 portions.\n");
     expect(helpText().replace(/<\/?b>/g, "")).not.toMatch(/[<>&]/);

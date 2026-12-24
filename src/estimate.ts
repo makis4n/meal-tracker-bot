@@ -22,9 +22,50 @@ export const MealEstimateSchema = z.object({
   ),
   confidence: z.enum(["low", "medium", "high"]),
   note: z.string(),
+  // The page published figures came from, or "". Model text: read it through `sourceUrl`.
+  source: z.string(),
 });
 
 export type MealEstimate = z.infer<typeof MealEstimateSchema>;
+
+const MAX_SOURCE_LENGTH = 300;
+
+/**
+ * Check the model's `source` before it is stored or shown, since model text is untrusted.
+ *
+ * @param source The estimate's `source`.
+ * @returns The address if it is an http or https one of at most 300 characters with no
+ *   whitespace (so it cannot add lines to a reply), otherwise null.
+ */
+export function sourceUrl(source: string): string | null {
+  return /^https?:\/\/\S+$/.test(source) && source.length <= MAX_SOURCE_LENGTH ? source : null;
+}
+
+/** The site of a web address, without a leading "www.", or null if it is not an address. */
+function siteOf(address: string): string | null {
+  try {
+    return new URL(address).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Blank a `source` that the model cannot have got from a search: one whose site is neither
+ * among the pages a search returned in this call nor the site the meal already had. Without
+ * this, an invented address would be shown as where the figures came from.
+ */
+function checkSource<T>(result: T, allowed: Set<string>): T {
+  const check = (estimate: MealEstimate): MealEstimate => {
+    const site = siteOf(estimate.source);
+    return site !== null && allowed.has(site) ? estimate : { ...estimate, source: "" };
+  };
+  if (typeof result !== "object" || result === null) return result;
+  if ("estimate" in result) {
+    return { ...result, estimate: check((result as unknown as FollowUp).estimate) };
+  }
+  return "source" in result ? (check(result as unknown as MealEstimate) as unknown as T) : result;
+}
 
 /** What a message sent shortly after a logged meal turned out to be. */
 export const FollowUpSchema = z.object({
@@ -90,9 +131,22 @@ const SYSTEM_PROMPT = `You estimate what one person ate, from a photo, a short d
 
 Anything the user states, such as weights, ingredients, brand, cooking method or "half of this", is fact and overrides what the photo suggests. Weights are as eaten, so cooked weight for cooked food. Include cooking fat, dressings and sauces as their own items when they are likely present, since they are the usual source of under-counting. If the photo shows a nutrition label or packaging with figures, read the figures and scale them to the amount eaten instead of estimating.
 
-Give one item per distinct food, each with its weight in grams, calories and grams of protein. The description is a short name for the whole meal, about six words at most. Confidence reflects mostly how sure you are about portion sizes. The note is one short sentence naming the biggest uncertainty, or an empty string if there is none.
+Give one item per distinct food, each with its weight in grams, calories and grams of protein. The description is a short name for the whole meal, about six words at most. Confidence reflects mostly how sure you are about portion sizes. The note is one short sentence naming the biggest uncertainty, or an empty string if there is none. The source is an empty string by default.
 
 Drinks that contain calories count. If there is no food or drink to log, set is_meal to false and leave the items empty. The user may write in English or Swedish; always answer in English.`;
+
+// Appended to the system prompt only when the web search tool is offered.
+const SEARCH_PROMPT = `You can search the web. Search only when the user's words name a specific restaurant, chain, brand or packaged product whose published nutrition figures would be more accurate than your estimate, and use at most two searches. Do not search for home-cooked, generic or unbranded food.
+
+When you use published figures, scale them to the amount eaten, and put the web address of the page they came from in source. When you do not search, or find no published figures, estimate as usual and leave source as an empty string. If you searched and found nothing, say so in the note. When you are correcting an estimate that already has a source and its figures still come from that page, such as when only the amount eaten changes, keep the source.
+
+Your final answer is only the JSON.`;
+
+const MAX_SEARCH_CONTINUATIONS = 3;
+// One deadline for a search request and all its continuations, while the webhook waits.
+const SEARCH_TIMEOUT_MS = 50_000;
+// With less than this left, another attempt is not worth sending.
+const MIN_SEARCH_ATTEMPT_MS = 5_000;
 
 // A recipe is a longer answer than an estimate, so it gets more than the client's timeout.
 const RECIPE_TIMEOUT_MS = 50_000;
@@ -142,6 +196,8 @@ function toEstimateError(error: unknown): unknown {
  * @param opts.apiKey Anthropic API key.
  * @param opts.model Model id.
  * @param opts.effort Effort level; anything unrecognised falls back to "medium".
+ * @param opts.webSearch Whether meal estimates from the user's words may search the web.
+ * @param opts.timeZone IANA timezone, given to the search as the user's location.
  * @returns The estimator. Its methods throw EstimateError when the API call
  *   fails or yields no usable output.
  */
@@ -149,9 +205,19 @@ export function createEstimator(opts: {
   apiKey: string;
   model: string;
   effort: string;
+  webSearch: boolean;
+  timeZone: string;
 }): Estimator {
   const client = new Anthropic({ apiKey: opts.apiKey, maxRetries: 0, timeout: 35_000 });
   const effort = EFFORTS.find((e) => e === opts.effort) ?? "medium";
+  const webSearchTool: Anthropic.Beta.BetaWebSearchTool20260318 = {
+    type: "web_search_20260318",
+    name: "web_search",
+    max_uses: 2,
+    // Called directly, so that no code execution blocks come with the answer.
+    allowed_callers: ["direct"],
+    user_location: { type: "approximate", timezone: opts.timeZone },
+  };
 
   async function request<Schema extends z.ZodType>(
     schema: Schema,
@@ -185,6 +251,97 @@ export function createEstimator(opts: {
     return response.parsed_output;
   }
 
+  // create() rather than parse(): parse() reads the first text block, which after a search may
+  // be what Claude wrote before it, not the answer.
+  async function searchRequest<Schema extends z.ZodType>(
+    schema: Schema,
+    content: Anthropic.Beta.BetaContentBlockParam[],
+    system: string,
+    // Sites a source may name: filled here with the pages the searches return.
+    sites: Set<string>,
+  ): Promise<z.infer<Schema>> {
+    const deadline = Date.now() + SEARCH_TIMEOUT_MS;
+    const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content }];
+    let response: Anthropic.Beta.BetaMessage;
+    let searches = 0;
+    try {
+      for (let continuations = 0; ; continuations++) {
+        const timeout = deadline - Date.now();
+        if (timeout < MIN_SEARCH_ATTEMPT_MS) throw new EstimateError("timeout");
+        try {
+          response = await client.beta.messages.create(
+            {
+              model: opts.model,
+              max_tokens: 16000,
+              betas: ["server-side-fallback-2026-07-01"],
+              fallbacks: "default",
+              output_config: { effort, format: betaZodOutputFormat(schema) },
+              system: `${system}\n\n${SEARCH_PROMPT}`,
+              tools: [webSearchTool],
+              messages,
+            },
+            { timeout },
+          );
+        } catch (error) {
+          throw toEstimateError(error);
+        }
+        searches += response.usage.server_tool_use?.web_search_requests ?? 0;
+        for (const block of response.content) {
+          if (block.type !== "web_search_tool_result" || !Array.isArray(block.content)) continue;
+          for (const found of block.content) {
+            const site = siteOf(found.url);
+            if (site !== null) sites.add(site);
+          }
+        }
+        if (response.stop_reason !== "pause_turn" || continuations === MAX_SEARCH_CONTINUATIONS) break;
+        // The paused turn goes back unchanged, with no user message after it, to be continued.
+        messages.push({ role: "assistant", content: response.content });
+      }
+    } finally {
+      // Logged even when a later attempt fails: the searches already made are still billed.
+      if (searches > 0) console.log(`Web searches used: ${searches}`);
+    }
+    if (response.stop_reason !== "end_turn") throw new EstimateError(String(response.stop_reason));
+    const answer = response.content
+      .filter((block): block is Anthropic.Beta.BetaTextBlock => block.type === "text")
+      .at(-1);
+    let json: unknown;
+    try {
+      json = JSON.parse(answer?.text ?? "");
+    } catch {
+      throw new EstimateError("unparseable");
+    }
+    const result = schema.safeParse(json);
+    if (!result.success) throw new EstimateError("unparseable", result.error.message);
+    return checkSource(result.data, sites);
+  }
+
+  /**
+   * A meal request, searching the web if that is on and there are words of the user's.
+   * `previousSource` is the source the meal already has, which a correction may keep.
+   */
+  async function mealRequest<Schema extends z.ZodType>(
+    schema: Schema,
+    content: Anthropic.Beta.BetaContentBlockParam[],
+    hasUserText: boolean,
+    previousSource = "",
+  ): Promise<z.infer<Schema>> {
+    const kept = new Set<string>();
+    const previousSite = siteOf(previousSource);
+    if (previousSite !== null) kept.add(previousSite);
+    if (opts.webSearch && hasUserText) {
+      try {
+        return await searchRequest(schema, content, SYSTEM_PROMPT, kept);
+      } catch (error) {
+        // Only a rejected request is retried: other failures may have used up the time.
+        if (!(error instanceof EstimateError) || error.reason !== "api_400") throw error;
+        console.error("Web search was rejected; using the plain request", error);
+      }
+    }
+    // No search ran, so the only source this answer can have is the one the meal had.
+    return checkSource(await request(schema, content, SYSTEM_PROMPT), kept);
+  }
+
   return {
     estimate({ image, text }) {
       const content: Anthropic.Beta.BetaContentBlockParam[] = [];
@@ -202,7 +359,7 @@ export function createEstimator(opts: {
         type: "text",
         text: text ? `What the user wrote about this meal: ${text}` : "Estimate this meal.",
       });
-      return request(MealEstimateSchema, content, SYSTEM_PROMPT);
+      return mealRequest(MealEstimateSchema, content, Boolean(text));
     },
 
     revise(previous, correction) {
@@ -217,7 +374,7 @@ The user's correction: ${correction}
 Return the full updated estimate, keeping unaffected items as they were. If the message is not a correction you can apply to this meal, set is_meal to false.`,
         },
       ];
-      return request(MealEstimateSchema, content, SYSTEM_PROMPT);
+      return mealRequest(MealEstimateSchema, content, true, previous.source);
     },
 
     interpret({ text, previous, minutesAgo }) {
@@ -232,7 +389,7 @@ They have now sent this message, not as a reply to anything: ${text}
 Decide what the message is. If it corrects, renames or adjusts the meal above, for example by saying what the food really was, changing a portion, or adding something that was part of that meal, set target to "previous_meal" and return the full updated estimate for that meal, keeping unaffected items as they were. If it describes something else they ate or drank, set target to "new_meal" and return an estimate of only the new food. If it is neither, set target to "new_meal" and is_meal to false with empty items.`,
         },
       ];
-      return request(FollowUpSchema, content, SYSTEM_PROMPT);
+      return mealRequest(FollowUpSchema, content, true, previous.source);
     },
 
     recipe({ request: wanted, aim }) {

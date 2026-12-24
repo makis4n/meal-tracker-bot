@@ -132,6 +132,7 @@ describe("scheduled", () => {
       note: "",
       items_json: "[]",
       user_text: null,
+      source_url: null,
     });
 
   it.each([

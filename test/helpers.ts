@@ -180,6 +180,7 @@ export function estimateOf(
     items: [{ name: description, grams: 100, calories, protein_g }],
     confidence: "medium",
     note: "",
+    source: "",
   };
 }
 
@@ -189,6 +190,7 @@ export const notAMeal: MealEstimate = {
   items: [],
   confidence: "low",
   note: "",
+  source: "",
 };
 
 /** A bot wired to the real test database and fake Telegram and Claude. */

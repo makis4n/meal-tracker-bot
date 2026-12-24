@@ -66,7 +66,7 @@ export function formatTotalsLine(label: string, totals: Macros, targets: Targets
  * @returns The message text.
  */
 export function formatEstimateReply(input: {
-  meal: Macros & Pick<MealEstimate, "description" | "items" | "confidence" | "note">;
+  meal: Macros & Pick<MealEstimate, "description" | "items" | "confidence" | "note" | "source">;
   dayLabel: string;
   totals: Macros;
   targets: Targets | null;
@@ -86,6 +86,7 @@ export function formatEstimateReply(input: {
     ),
     ...(hidden > 0 ? [`…and ${hidden} more`] : []),
     [`Confidence: ${meal.confidence}.`, meal.note].filter(Boolean).join(" "),
+    ...(meal.source ? [`Source: ${meal.source}`] : []),
     "",
     formatTotalsLine(input.dayLabel, input.totals, input.targets),
     "Reply to this message to correct it.",
@@ -349,6 +350,7 @@ export function helpText(): string {
     "<b>Log a meal</b>",
     "Send a photo, or describe what you ate.",
     "A caption with weights or ingredients makes it more accurate.",
+    "Name a restaurant or brand and I'll look up its published figures.",
     "",
     "<b>Fix a mistake</b>",
     "Send the correction as your next message, or reply to the estimate.",

@@ -13,16 +13,21 @@ export interface MealRow {
   note: string;
   items_json: string;
   user_text: string | null;
+  /** The web page the figures came from, or null. */
+  source_url: string | null;
 }
 
 export type NewMeal = Omit<MealRow, "id">;
 
 export type MealUpdate = Pick<
   MealRow,
-  "description" | "calories" | "protein_g" | "confidence" | "note" | "items_json"
+  "description" | "calories" | "protein_g" | "confidence" | "note" | "items_json" | "source_url"
 >;
 
-export type SavedMealRow = MealUpdate & {
+/** What a saved meal keeps of a meal: everything but where its figures came from. */
+export type SavedValues = Omit<MealUpdate, "source_url">;
+
+export type SavedMealRow = SavedValues & {
   chat_id: number;
   /** Normalised name, unique within a chat. */
   name: string;
@@ -82,17 +87,18 @@ export interface ChatSettings {
 /**
  * Convert a stored meal back to the estimate shape.
  *
- * @param row Stored meal.
+ * @param row Stored meal, or a saved meal, which has no source.
  * @returns The estimate, with `is_meal` true.
  * @throws SyntaxError if `items_json` is not valid JSON.
  */
-export function rowToEstimate(row: MealUpdate): MealEstimate {
+export function rowToEstimate(row: SavedValues & { source_url?: string | null }): MealEstimate {
   return {
     is_meal: true,
     description: row.description,
     items: JSON.parse(row.items_json) as MealEstimate["items"],
     confidence: row.confidence,
     note: row.note,
+    source: row.source_url ?? "",
   };
 }
 
@@ -137,8 +143,8 @@ export async function insertMeal(db: D1Database, meal: NewMeal): Promise<number>
   const result = await db
     .prepare(
       `INSERT INTO meals (chat_id, local_date, logged_at, source, description, calories,
-         protein_g, confidence, note, items_json, user_text)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         protein_g, confidence, note, items_json, user_text, source_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       meal.chat_id,
@@ -152,6 +158,7 @@ export async function insertMeal(db: D1Database, meal: NewMeal): Promise<number>
       meal.note,
       meal.items_json,
       meal.user_text,
+      meal.source_url,
     )
     .run();
   return result.meta.last_row_id;
@@ -168,7 +175,7 @@ export async function updateMeal(db: D1Database, id: number, meal: MealUpdate): 
   await db
     .prepare(
       `UPDATE meals SET description = ?, calories = ?, protein_g = ?, confidence = ?, note = ?,
-         items_json = ? WHERE id = ?`,
+         items_json = ?, source_url = ? WHERE id = ?`,
     )
     .bind(
       meal.description,
@@ -177,6 +184,7 @@ export async function updateMeal(db: D1Database, id: number, meal: MealUpdate): 
       meal.confidence,
       meal.note,
       meal.items_json,
+      meal.source_url,
       id,
     )
     .run();
@@ -344,7 +352,7 @@ export async function saveMeal(
   db: D1Database,
   chatId: number,
   name: string,
-  meal: MealUpdate,
+  meal: SavedValues,
   createdAt: number,
 ): Promise<{ replaced: boolean; number: number }> {
   const existing = await getSavedMeal(db, chatId, name);

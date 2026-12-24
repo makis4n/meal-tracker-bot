@@ -1,6 +1,6 @@
 import { normaliseMealName, parseCommand, parseMealNumber } from "./commands";
 import * as store from "./db";
-import { EstimateError, type Estimator, type MealEstimate } from "./estimate";
+import { EstimateError, sourceUrl, type Estimator, type MealEstimate } from "./estimate";
 import {
   formatDailyMeals,
   formatDailyReply,
@@ -476,6 +476,7 @@ async function logSaved(
     confidence: saved.confidence,
     note: saved.note,
     items_json: saved.items_json,
+    source_url: null,
   };
   const mealId = await store.insertMeal(deps.db, {
     ...values,
@@ -931,7 +932,12 @@ async function replyWithEstimate(
   // Linked before replying, so the meal stays correctable even if the reply fails to send.
   await store.linkMessage(deps.db, chatId, message.message_id, mealId);
   const text = formatEstimateReply({
-    meal: { ...estimate, calories: values.calories, protein_g: values.protein_g },
+    meal: {
+      ...estimate,
+      calories: values.calories,
+      protein_g: values.protein_g,
+      source: values.source_url ?? "",
+    },
     dayLabel: dayLabel(date, localDate(message.date, deps.config.timeZone)),
     totals: await store.totalsForDate(deps.db, chatId, date),
     targets: await store.getTargets(deps.db, chatId),
@@ -952,11 +958,12 @@ function mealValues(estimate: MealEstimate): store.MealUpdate {
     confidence: estimate.confidence,
     note: estimate.note,
     items_json: JSON.stringify(estimate.items),
+    source_url: sourceUrl(estimate.source),
   };
 }
 
 /** The saved-meal values for one portion of a recipe. */
-function recipeValues(recipe: store.RecipeRow): store.MealUpdate {
+function recipeValues(recipe: store.RecipeRow): store.SavedValues {
   return {
     description: recipe.title,
     calories: recipe.calories,

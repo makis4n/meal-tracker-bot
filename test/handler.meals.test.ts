@@ -29,6 +29,7 @@ describe("photo messages", () => {
     ],
     confidence: "high",
     note: "Oil is a guess.",
+    source: "",
   };
 
   async function sendPhoto() {
@@ -359,6 +360,7 @@ describe("logging a saved meal by name", () => {
     ],
     confidence: "high",
     note: "Weighed.",
+    source: "",
   };
 
   /** Breakfast logged at noon (messages 1 and 1000) and saved as "morning oats". */

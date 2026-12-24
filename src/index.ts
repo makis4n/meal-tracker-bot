@@ -68,6 +68,9 @@ async function handleWebhook(
       apiKey: env.ANTHROPIC_API_KEY,
       model: env.CLAUDE_MODEL,
       effort: env.CLAUDE_EFFORT,
+      // Widened from the generated literal type, so that "off" can be compared with it.
+      webSearch: String(env.WEB_SEARCH) !== "off",
+      timeZone: env.TIMEZONE,
     }),
     // 0 matches no Telegram user.
     config: {
