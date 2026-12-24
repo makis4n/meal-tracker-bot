@@ -87,10 +87,10 @@ npx wrangler secret put ALLOWED_USER_ID
 | `/today` | Today's meals and totals |
 | `/week` | The last 7 days and their average |
 | `/undo` | Remove the last logged meal |
-| `/save oats` | Save the last meal, or the one you reply to, under a name (up to 40 characters, not just a number). It gets the next number; saving the same name again keeps its number |
+| `/save breakfast` | Save the last meal, or the one you reply to, under a name (up to 40 characters, not just a number). It gets the next number; saving the same name again keeps its number |
 | `/recipe kimchi fried rice 840g chicken breast` | A recipe with portions sized to your targets. Reply `/save <name>` to keep one portion |
 | `/meals` | List your saved meals with their numbers |
-| `/forget oats` or `/forget 2` | Delete a saved meal, by name or number. Later meals move down a number, and the reply lists the new numbering |
+| `/forget breakfast` or `/forget 2` | Delete a saved meal, by name or number. Later meals move down a number, and the reply lists the new numbering |
 | `/goal` | Show daily targets |
 | `/goal 2200 150` | Set targets: kcal (500-10000) and protein in grams (10-500) |
 | `/summary` | Turn the daily summary off or on. The reply says which, and the time when it is on |
