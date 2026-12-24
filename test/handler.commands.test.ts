@@ -507,24 +507,62 @@ describe("/meals", () => {
     ]);
   });
 
-  it("leaves a gap where a meal was forgotten instead of renumbering", async () => {
+  it("closes the gap when a meal is forgotten, so the list stays 1, 2, 3", async () => {
     const bot = createBot();
     await log(bot, "Snack", 100, 5);
-    await bot.send({ text: "/save soup" });
-    await bot.send({ text: "/save bread" });
-    await bot.send({ text: "/save apple" });
-    await bot.send({ text: "/forget bread" });
+    for (const name of ["soup", "bread", "apple", "rice", "tea"]) {
+      await bot.send({ text: `/save ${name}` });
+    }
 
-    await bot.send({ text: "/meals" });
+    await bot.send({ text: "/forget bread" });
 
     expect(bot.telegram.lastText).toBe(
       [
+        'Forgot "bread". Your saved meals are now:',
         "1. soup: 100 kcal, 5 g protein",
-        "3. apple: 100 kcal, 5 g protein",
-        "",
-        HINT,
+        "2. apple: 100 kcal, 5 g protein",
+        "3. rice: 100 kcal, 5 g protein",
+        "4. tea: 100 kcal, 5 g protein",
       ].join("\n"),
     );
+    await bot.send({ text: "/meals" });
+    expect(bot.telegram.lastText.split("\n").slice(0, 4)).toEqual([
+      "1. soup: 100 kcal, 5 g protein",
+      "2. apple: 100 kcal, 5 g protein",
+      "3. rice: 100 kcal, 5 g protein",
+      "4. tea: 100 kcal, 5 g protein",
+    ]);
+  });
+
+  it("logs the meal that moved into a number after a forget", async () => {
+    const bot = createBot();
+    await log(bot, "Soup", 100, 5);
+    await bot.send({ text: "/save soup" });
+    await log(bot, "Bread", 250, 8);
+    await bot.send({ text: "/save bread" });
+    await log(bot, "Apple", 80, 0);
+    await bot.send({ text: "/save apple" });
+    await bot.send({ text: "/forget 2" });
+
+    await bot.send({ text: "2", date: at("2026-12-22T11:00:00Z") });
+
+    expect((await meals()).at(-1)).toMatchObject({ description: "Apple", user_text: "2" });
+  });
+
+  it("gives the next saved meal the next number after a forget", async () => {
+    const bot = createBot();
+    await log(bot, "Snack", 100, 5);
+    for (const name of ["soup", "bread", "apple"]) await bot.send({ text: `/save ${name}` });
+    await bot.send({ text: "/forget soup" });
+
+    await bot.send({ text: "/save rice" });
+
+    // savedMeals() is sorted by name.
+    expect(await savedMeals()).toMatchObject([
+      { name: "apple", number: 2 },
+      { name: "bread", number: 1 },
+      { name: "rice", number: 3 },
+    ]);
   });
 });
 
@@ -541,7 +579,7 @@ describe("/forget", () => {
 
     await send({ text: "/forget Oats" });
 
-    expect(telegram.lastText).toBe('Forgot "oats".');
+    expect(telegram.lastText).toBe('Forgot "oats". You have no saved meals left.');
     expect(await savedMeals()).toEqual([]);
     expect(await meals()).toHaveLength(1);
   });
@@ -590,7 +628,9 @@ describe("/forget by number", () => {
 
     await send({ text: "/forget 2" });
 
-    expect(telegram.lastText).toBe('Forgot "soup".');
+    expect(telegram.lastText).toBe(
+      'Forgot "soup". Your saved meals are now:\n1. oats: 100 kcal, 5 g protein',
+    );
     expect(await savedMeals()).toMatchObject([{ name: "oats", number: 1 }]);
   });
 

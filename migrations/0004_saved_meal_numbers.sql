@@ -1,4 +1,4 @@
--- A permanent number per saved meal, so it can be logged by sending the number.
+-- A number per saved meal, so it can be logged by sending the number.
 ALTER TABLE saved_meals ADD COLUMN number INTEGER;
 
 -- Existing meals are numbered in name order within each chat.

@@ -5,6 +5,7 @@ import {
   formatDateLabel,
   formatDaySummary,
   formatEstimateReply,
+  formatForgotReply,
   formatSavedMeals,
   formatSavedReply,
   formatTotalsLine,
@@ -221,7 +222,7 @@ async function handleCommand(
       }
       await send(
         (await store.deleteSavedMeal(db, chatId, name))
-          ? `Forgot "${name}".`
+          ? formatForgotReply(name, await store.listSavedMeals(db, chatId))
           : `No saved meal called "${name}". Send /meals for the list.`,
       );
       return;

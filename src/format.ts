@@ -124,25 +124,41 @@ export function formatSavedReply(
   return `${replaced ? "Replaced" : "Saved"} "${name}" as number ${number}: ${meal.description}, ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein. Send ${number} or "${name}" to log it again.`;
 }
 
+type NumberedMeal = Macros & { name: string; number: number };
+
+const savedMealLine = (meal: NumberedMeal) =>
+  `${meal.number}. ${meal.name}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`;
+
 /**
  * The list of saved meals, for /meals.
  *
  * @param meals Saved meals in display order.
  * @returns The message text.
  */
-export function formatSavedMeals(
-  meals: (Macros & { name: string; number: number })[],
-): string {
+export function formatSavedMeals(meals: NumberedMeal[]): string {
   if (meals.length === 0) {
     return "No saved meals yet. Reply to an estimate with /save <name> to save one.";
   }
   return [
-    ...meals.map(
-      (meal) => `${meal.number}. ${meal.name}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`,
-    ),
+    ...meals.map(savedMealLine),
     "",
     "Send a number or a name to log it. /forget <number or name> removes one.",
   ].join("\n");
+}
+
+/**
+ * Confirmation that a saved meal was deleted. Forgetting one renumbers those after it, so
+ * the remaining list is shown with its new numbers.
+ *
+ * @param name The deleted meal's name.
+ * @param remaining Saved meals that are left, in display order.
+ * @returns The message text.
+ */
+export function formatForgotReply(name: string, remaining: NumberedMeal[]): string {
+  if (remaining.length === 0) return `Forgot "${name}". You have no saved meals left.`;
+  return [`Forgot "${name}". Your saved meals are now:`, ...remaining.map(savedMealLine)].join(
+    "\n",
+  );
 }
 
 /**

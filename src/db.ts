@@ -403,7 +403,8 @@ export async function listSavedMeals(db: D1Database, chatId: number): Promise<Sa
 }
 
 /**
- * Delete a saved meal. Meals already logged from it are kept.
+ * Delete a saved meal and close the gap in the numbering: every higher number moves down
+ * by one, so the list stays 1, 2, 3. Meals already logged from it are kept.
  *
  * @param db Database.
  * @param chatId Chat id.
@@ -415,11 +416,20 @@ export async function deleteSavedMeal(
   chatId: number,
   name: string,
 ): Promise<boolean> {
-  const result = await db
-    .prepare("DELETE FROM saved_meals WHERE chat_id = ? AND name = ?")
-    .bind(chatId, name)
-    .run();
-  return result.meta.changes === 1;
+  const saved = await getSavedMeal(db, chatId, name);
+  if (!saved) return false;
+  await db.batch([
+    db.prepare("DELETE FROM saved_meals WHERE chat_id = ? AND name = ?").bind(chatId, name),
+    // Shifted through negative values: the unique (chat_id, number) index is checked row by
+    // row, so moving 4 to 3 directly can collide with a 3 that has not moved yet.
+    db
+      .prepare("UPDATE saved_meals SET number = -number WHERE chat_id = ? AND number > ?")
+      .bind(chatId, saved.number),
+    db
+      .prepare("UPDATE saved_meals SET number = -number - 1 WHERE chat_id = ? AND number < 0")
+      .bind(chatId),
+  ]);
+  return true;
 }
 
 /**
