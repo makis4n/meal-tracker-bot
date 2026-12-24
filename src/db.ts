@@ -30,6 +30,8 @@ export type SavedMealRow = MealUpdate & {
   number: number;
   /** Unix seconds. */
   created_at: number;
+  /** 1 if the owner has this every day, otherwise 0. */
+  daily: number;
 };
 
 export interface RecipeRow {
@@ -69,6 +71,8 @@ export interface ChatSettings {
   summary_enabled: number;
   /** Local date whose summary time has already been handled, or null. */
   last_summary_date: string | null;
+  /** Main meals eaten in a day, or null for the default. */
+  main_meals: number | null;
 }
 
 /**
@@ -340,6 +344,7 @@ export async function saveMeal(
   createdAt: number,
 ): Promise<{ replaced: boolean; number: number }> {
   const existing = await getSavedMeal(db, chatId, name);
+  // `daily` is left out of the update, so a meal saved again under the same name stays daily.
   await db
     .prepare(
       `INSERT INTO saved_meals (chat_id, name, description, calories, protein_g, confidence,
@@ -416,6 +421,41 @@ export async function getSavedMealByNumber(
 export async function listSavedMeals(db: D1Database, chatId: number): Promise<SavedMealRow[]> {
   const { results } = await db
     .prepare("SELECT * FROM saved_meals WHERE chat_id = ? ORDER BY number")
+    .bind(chatId)
+    .all<SavedMealRow>();
+  return results;
+}
+
+/**
+ * Mark or unmark a saved meal as one the owner has every day.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param name Normalised name.
+ * @param daily Whether it is had every day.
+ */
+export async function setSavedMealDaily(
+  db: D1Database,
+  chatId: number,
+  name: string,
+  daily: boolean,
+): Promise<void> {
+  await db
+    .prepare("UPDATE saved_meals SET daily = ? WHERE chat_id = ? AND name = ?")
+    .bind(daily ? 1 : 0, chatId, name)
+    .run();
+}
+
+/**
+ * List the saved meals a chat has every day.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The daily saved meals, in number order.
+ */
+export async function listDailyMeals(db: D1Database, chatId: number): Promise<SavedMealRow[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM saved_meals WHERE chat_id = ? AND daily = 1 ORDER BY number")
     .bind(chatId)
     .all<SavedMealRow>();
   return results;
@@ -499,10 +539,32 @@ export async function setTargets(
 export async function getChatSettings(db: D1Database, chatId: number): Promise<ChatSettings | null> {
   return db
     .prepare(
-      "SELECT summary_minutes, summary_enabled, last_summary_date FROM chat_settings WHERE chat_id = ?",
+      `SELECT summary_minutes, summary_enabled, last_summary_date, main_meals FROM chat_settings
+       WHERE chat_id = ?`,
     )
     .bind(chatId)
     .first<ChatSettings>();
+}
+
+/**
+ * Set how many main meals a chat eats in a day.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param mainMeals Number of main meals.
+ */
+export async function setMainMeals(
+  db: D1Database,
+  chatId: number,
+  mainMeals: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO chat_settings (chat_id, main_meals) VALUES (?, ?)
+       ON CONFLICT (chat_id) DO UPDATE SET main_meals = excluded.main_meals`,
+    )
+    .bind(chatId, mainMeals)
+    .run();
 }
 
 /**

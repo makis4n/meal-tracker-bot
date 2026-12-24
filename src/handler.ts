@@ -2,10 +2,13 @@ import { normaliseMealName, parseCommand, parseMealNumber } from "./commands";
 import * as store from "./db";
 import { EstimateError, type Estimator, type MealEstimate } from "./estimate";
 import {
+  formatDailyMeals,
+  formatDailyReply,
   formatDateLabel,
   formatDaySummary,
   formatEstimateReply,
   formatForgotReply,
+  formatPlan,
   formatRecipeReply,
   formatSavedMeals,
   formatSavedReply,
@@ -13,7 +16,7 @@ import {
   formatWeek,
   helpText,
 } from "./format";
-import { portionRecipe, type PortionAim } from "./recipe";
+import { mealAim, portionRecipe, type MealAim } from "./recipe";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "./telegram";
 import { addDays, formatClock, localDate, localMinutes, parseClock } from "./time";
 
@@ -56,7 +59,11 @@ const RECIPE_USAGE =
 const RECIPE_FAILED = "Couldn't make that recipe. Try again, or word it differently.";
 const NOT_A_RECIPE =
   "I couldn't turn that into a recipe. Name a dish, and optionally the ingredients you have.";
-// A recipe portion aims for this share of the daily targets. A per-chat setting will replace it.
+const PLAN_USAGE =
+  "Usage: /plan 3 sets how many main meals you eat a day (1 to 8). /plan alone shows your plan.";
+const DAILY_USAGE =
+  "Usage: /daily shake, or its number, marks or unmarks a saved meal you have every day.";
+// Main meals in a day for a chat that has not set a number with /plan.
 const DEFAULT_MAIN_MEALS = 3;
 
 /**
@@ -261,6 +268,53 @@ async function handleCommand(
       );
       return;
     }
+    case "plan": {
+      const [arg, ...rest] = command.args;
+      if (arg !== undefined) {
+        const mainMeals = rest.length === 0 && /^\d+$/.test(arg) ? Number(arg) : NaN;
+        // Written as a positive range check so that NaN fails it.
+        if (!(mainMeals >= 1 && mainMeals <= 8)) {
+          await send(PLAN_USAGE);
+          return;
+        }
+        await store.setMainMeals(db, chatId, mainMeals);
+      }
+      const plan = await loadPlan(db, chatId);
+      await send(formatPlan(plan.mainMeals, plan.daily, plan.result));
+      return;
+    }
+    case "daily": {
+      const arg = command.args.join(" ");
+      if (!arg) {
+        await send(formatDailyMeals(await store.listDailyMeals(db, chatId)));
+        return;
+      }
+      const number = parseMealNumber(arg);
+      let saved: store.SavedMealRow | null;
+      if (number === null) {
+        const name = normaliseMealName(arg);
+        if (name === null) {
+          await send(DAILY_USAGE);
+          return;
+        }
+        saved = await store.getSavedMeal(db, chatId, name);
+        if (!saved) {
+          await send(`No saved meal called "${name}". Send /meals for the list.`);
+          return;
+        }
+      } else {
+        saved = await store.getSavedMealByNumber(db, chatId, number);
+        if (!saved) {
+          await send(`No saved meal number ${number}. Send /meals for the list.`);
+          return;
+        }
+      }
+      const daily = saved.daily === 0;
+      await store.setSavedMealDaily(db, chatId, saved.name, daily);
+      const { result } = await loadPlan(db, chatId);
+      await send(formatDailyReply(saved.name, daily, result));
+      return;
+    }
     case "recipe": {
       // Taken from the message text rather than the arguments, to keep its line breaks.
       const request = (message.text ?? "").trim().replace(/^\S+\s*/, "");
@@ -424,17 +478,21 @@ async function logFollowUp(
   }
 }
 
-/** Reply with a recipe sized to the chat's targets, and keep it so a portion can be saved. */
+/** The chat's number of main meals, its daily meals, and what each main meal should come to. */
+async function loadPlan(
+  db: D1Database,
+  chatId: number,
+): Promise<{ mainMeals: number; daily: store.SavedMealRow[]; result: MealAim }> {
+  const mainMeals = (await store.getChatSettings(db, chatId))?.main_meals ?? DEFAULT_MAIN_MEALS;
+  const daily = await store.listDailyMeals(db, chatId);
+  const result = mealAim(await store.getTargets(db, chatId), daily, mainMeals);
+  return { mainMeals, daily, result };
+}
+
+/** Reply with a recipe sized to the chat's plan, and keep it so a portion can be saved. */
 async function makeRecipe(request: string, message: TelegramMessage, deps: Deps): Promise<void> {
   const chatId = message.chat.id;
-  const targets = await store.getTargets(deps.db, chatId);
-  const aim: PortionAim | null =
-    targets?.calories != null && targets.protein_g != null
-      ? {
-          calories: Math.round(targets.calories / DEFAULT_MAIN_MEALS),
-          protein_g: Math.round(targets.protein_g / DEFAULT_MAIN_MEALS),
-        }
-      : null;
+  const { aim, reason } = (await loadPlan(deps.db, chatId)).result;
   const recipe = await tryEstimate(
     message,
     deps,
@@ -457,6 +515,7 @@ async function makeRecipe(request: string, message: TelegramMessage, deps: Deps)
     steps: recipe.steps,
     note: recipe.note,
     aim,
+    noAimReason: reason,
   });
   const sent = await reply(message, text, deps);
   await store.insertRecipe(deps.db, {

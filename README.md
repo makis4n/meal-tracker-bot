@@ -80,7 +80,7 @@ npx wrangler secret put ALLOWED_USER_ID
 - Or just describe what you ate, in English or Swedish.
 - To correct an estimate, send the correction as your next message ("that was a sticky toffee pudding", "the rice was 300 g"). Within an hour of the meal the bot works out whether your text corrects it or is something new, and a corrected meal is updated in place, never counted twice. Replying to the estimate, or to your original message, always corrects that meal, at any time.
 - Log a saved meal by sending its number or its name: it is logged instantly, without a model call. A saved meal is a snapshot of the meal it was saved from, so later corrections to that meal do not change it. Saved meals are numbered 1, 2, 3 in the order you saved them. Forgetting one moves the later ones down by a number, and the reply shows the new list.
-- Ask for a recipe with `/recipe` and a dish, optionally with what you have. Amounts you state are fixed, and weights are raw. Each portion aims for a third of your daily targets unless the message says otherwise ("4 portions", "600 kcal each"). A recipe is not logged as a meal; reply `/save <name>` to keep one portion as a saved meal.
+- Ask for a recipe with `/recipe` and a dish, optionally with what you have. Amounts you state are fixed, and weights are raw. Each portion aims for your daily targets minus the saved meals marked daily with `/daily`, divided by your number of main meals (3 unless set with `/plan`), unless the message says otherwise ("4 portions", "600 kcal each"). A recipe is not logged as a meal; reply `/save <name>` to keep one portion as a saved meal.
 
 | Command | Effect |
 | --- | --- |
@@ -93,6 +93,10 @@ npx wrangler secret put ALLOWED_USER_ID
 | `/forget breakfast` or `/forget 2` | Delete a saved meal, by name or number. Later meals move down a number, and the reply lists the new numbering |
 | `/goal` | Show daily targets |
 | `/goal 2200 150` | Set targets: kcal (500-10000) and protein in grams (10-500) |
+| `/plan` | Show your number of main meals, what you have every day, and what each main meal aims for |
+| `/plan 3` | Set how many main meals you eat a day (1 to 8) |
+| `/daily` | List the saved meals you have every day |
+| `/daily shake` or `/daily 2` | Mark or unmark a saved meal, by name or number, as one you have every day. It is not logged by this; send its name or number when you have it |
 | `/summary` | Turn the daily summary off or on. The reply says which, and the time when it is on |
 | `/summary 2030` | Set its time (24-hour clock, in `TIMEZONE`) and turn it on. The colon is optional: `20`, `730`, `2030` and `20:30` all work. A time that has already passed today starts tomorrow |
 | `/id` | Show your Telegram user id |

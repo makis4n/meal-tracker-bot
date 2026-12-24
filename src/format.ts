@@ -1,5 +1,6 @@
 import type { Targets } from "./db";
 import type { MealEstimate } from "./estimate";
+import type { MealAim } from "./recipe";
 
 interface Macros {
   calories: number;
@@ -93,7 +94,7 @@ export function formatEstimateReply(input: {
  * @param input.ingredients Ingredients with raw weights for the whole batch.
  * @param input.steps Method, in order.
  * @param input.note Caveat, or an empty string.
- * @param input.aim What a portion was aimed at, or null if no targets are set.
+ * @param input.aim What a portion was aimed at, or null if there was no aim.
  * @returns The message text.
  */
 export function formatRecipeReply(input: {
@@ -105,6 +106,8 @@ export function formatRecipeReply(input: {
   steps: string[];
   note: string;
   aim: Macros | null;
+  /** Why there is no aim. Without it, a missing aim is explained as missing targets. */
+  noAimReason?: "no_targets" | "daily_covers_target" | null;
 }): string {
   const { portion, batch, aim } = input;
   const aimText = aim ? ` (aim ${kcal(aim.calories)} kcal, ${grams(aim.protein_g)} g)` : "";
@@ -122,7 +125,11 @@ export function formatRecipeReply(input: {
     ...(input.note ? [`Note: ${input.note}`, ""] : []),
     ...(aim
       ? []
-      : ["No targets set, so portions are not sized to a goal. /goal 2200 150 sets them."]),
+      : [
+          input.noAimReason === "daily_covers_target"
+            ? "Your daily items already cover your calorie target, so portions are not sized to a goal."
+            : "No targets set, so portions are not sized to a goal. /goal 2200 150 sets them.",
+        ]),
     "Reply /save <name> to keep one portion as a saved meal.",
   ].join("\n");
 }
@@ -168,10 +175,10 @@ export function formatSavedReply(
   return `${replaced ? "Replaced" : "Saved"} "${name}" as number ${number}: ${meal.description}, ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein. Send ${number} or "${name}" to log it again.`;
 }
 
-type NumberedMeal = Macros & { name: string; number: number };
+type NumberedMeal = Macros & { name: string; number: number; daily: number };
 
 const savedMealLine = (meal: NumberedMeal) =>
-  `${meal.number}. ${meal.name}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`;
+  `${meal.number}. ${meal.name}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein${meal.daily ? " (daily)" : ""}`;
 
 /**
  * The list of saved meals, for /meals.
@@ -203,6 +210,73 @@ export function formatForgotReply(name: string, remaining: NumberedMeal[]): stri
   return [`Forgot "${name}". Your saved meals are now:`, ...remaining.map(savedMealLine)].join(
     "\n",
   );
+}
+
+type DailyMeal = Macros & { name: string };
+
+const dailyLine = (daily: DailyMeal[]) => {
+  if (daily.length === 0) return "Nothing is marked as daily.";
+  const meals = daily.map(
+    (meal) => `${meal.name} (${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein)`,
+  );
+  return `Every day: ${meals.join(", ")}`;
+};
+
+const aimSentence = (aim: Macros) =>
+  `Each main meal aims for ${kcal(aim.calories)} kcal and ${grams(aim.protein_g)} g protein.`;
+
+const DAILY_COVERS_TARGET =
+  "Your daily items already cover your calorie target, so there is no aim per meal.";
+
+/**
+ * How the owner's day is built, for /plan.
+ *
+ * @param mainMeals Number of main meals in a day.
+ * @param daily The meals had every day, in display order.
+ * @param result The aim for one main meal, or why there is none.
+ * @returns The message text.
+ */
+export function formatPlan(mainMeals: number, daily: DailyMeal[], result: MealAim): string {
+  let aimLine: string;
+  if (result.aim) aimLine = aimSentence(result.aim);
+  else if (result.reason === "daily_covers_target") aimLine = DAILY_COVERS_TARGET;
+  else aimLine = "No targets set, so there is no aim per meal. /goal 2200 150 sets them.";
+  return [
+    `${mainMeals} main ${mainMeals === 1 ? "meal" : "meals"} a day.`,
+    dailyLine(daily),
+    aimLine,
+    "",
+    "/plan 4 changes the number of meals. /daily shake marks a saved meal you have every day.",
+  ].join("\n");
+}
+
+/**
+ * The meals had every day, for /daily without an argument.
+ *
+ * @param daily The meals had every day, in display order.
+ * @returns The message text.
+ */
+export function formatDailyMeals(daily: DailyMeal[]): string {
+  return [
+    dailyLine(daily),
+    "",
+    "/daily shake, or its number, marks or unmarks a saved meal you have every day.",
+  ].join("\n");
+}
+
+/**
+ * Confirmation that a saved meal was marked or unmarked as daily, with the resulting aim.
+ *
+ * @param name The saved meal's name.
+ * @param daily Whether it now counts as daily.
+ * @param result The aim for one main meal after the change, or why there is none. Nothing is
+ *   said about it when no targets are set.
+ * @returns The message text.
+ */
+export function formatDailyReply(name: string, daily: boolean, result: MealAim): string {
+  const change = `"${name}" ${daily ? "now counts" : "no longer counts"} as something you have every day.`;
+  if (result.aim) return `${change} ${aimSentence(result.aim)}`;
+  return result.reason === "daily_covers_target" ? `${change} ${DAILY_COVERS_TARGET}` : change;
 }
 
 /**
@@ -260,6 +334,8 @@ export function helpText(): string {
     "",
     "<b>Settings</b>",
     "/goal 2200 150 - set daily calorie and protein targets",
+    "/plan 3 - set how many main meals you eat a day",
+    "/daily shake - count a saved meal as something you have every day",
     "/summary 2030 - set the time of the daily summary",
     "/summary - turn the summary off or on",
   ].join("\n");

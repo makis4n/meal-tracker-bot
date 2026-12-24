@@ -21,6 +21,43 @@ export interface PortionAim {
   protein_g: number;
 }
 
+/** What a main meal should come to, or why there is no aim. */
+export type MealAim =
+  | { aim: PortionAim; reason: null }
+  | { aim: null; reason: "no_targets" | "daily_covers_target" };
+
+/**
+ * Share what is left of the daily targets, after the meals had every day, between the main
+ * meals.
+ *
+ * @param targets Daily targets, or null.
+ * @param daily The meals had every day.
+ * @param mainMeals Number of main meals in a day, at least 1.
+ * @returns The aim for one main meal in whole numbers, or a null aim with the reason:
+ *   "no_targets" if either target is missing, "daily_covers_target" if the daily meals
+ *   leave no calories. The protein aim is never below zero.
+ */
+export function mealAim(
+  targets: { calories: number | null; protein_g: number | null } | null,
+  daily: { calories: number; protein_g: number }[],
+  mainMeals: number,
+): MealAim {
+  if (targets?.calories == null || targets.protein_g == null) {
+    return { aim: null, reason: "no_targets" };
+  }
+  const sum = (key: "calories" | "protein_g") => daily.reduce((total, meal) => total + meal[key], 0);
+  // Checked after dividing and rounding, so a few leftover kcal cannot become an aim of 0.
+  const calories = Math.round((targets.calories - sum("calories")) / mainMeals);
+  if (calories <= 0) return { aim: null, reason: "daily_covers_target" };
+  return {
+    aim: {
+      calories,
+      protein_g: Math.round(Math.max(0, targets.protein_g - sum("protein_g")) / mainMeals),
+    },
+    reason: null,
+  };
+}
+
 export const RECIPE_SYSTEM_PROMPT = `You write a practical home recipe for one person who tracks calories and protein.
 
 The user names a dish and may state ingredients and amounts they already have. Stated amounts are fixed: exactly that amount goes into the batch. Choose the remaining ingredients and their amounts, and the number of portions, so that one portion is as close as possible to the per-portion aim when one is given, giving priority to protein and then to calories. If the user states a number of portions or a size per portion, that overrides the aim.

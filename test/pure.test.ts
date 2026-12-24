@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normaliseMealName, parseCommand, parseMealNumber } from "../src/commands";
 import { formatEstimateReply, formatTotalsLine, formatWeek, helpText } from "../src/format";
-import { portionRecipe, type Recipe } from "../src/recipe";
+import { mealAim, portionRecipe, type Recipe } from "../src/recipe";
 import {
   addDays,
   formatClock,
@@ -273,6 +273,62 @@ describe("portionRecipe", () => {
       batch: { calories: 0, protein_g: 0 },
       portion: { calories: 0, protein_g: 0 },
       items: [],
+    });
+  });
+});
+
+describe("mealAim", () => {
+  const TARGETS = { calories: 2200, protein_g: 150 };
+  const item = (calories: number, protein_g: number) => ({ calories, protein_g });
+
+  it.each([
+    ["no targets", null],
+    ["no calorie target", { calories: null, protein_g: 150 }],
+    ["no protein target", { calories: 2200, protein_g: null }],
+  ])("gives no aim with %s", (_label, targets) => {
+    expect(mealAim(targets, [], 3)).toEqual({ aim: null, reason: "no_targets" });
+  });
+
+  it.each([
+    [1, 2200, 150],
+    [3, 733, 50],
+    [4, 550, 38],
+    [8, 275, 19],
+  ])("divides the targets between %i main meals and rounds", (mainMeals, calories, protein_g) => {
+    expect(mealAim(TARGETS, [], mainMeals)).toEqual({
+      aim: { calories, protein_g },
+      reason: null,
+    });
+  });
+
+  it("subtracts every daily item before dividing", () => {
+    expect(mealAim(TARGETS, [item(130, 25), item(95, 10)], 3)).toEqual({
+      aim: { calories: 658, protein_g: 38 },
+      reason: null,
+    });
+  });
+
+  it("never aims for less than zero protein while calories remain", () => {
+    expect(mealAim(TARGETS, [item(400, 180)], 3)).toEqual({
+      aim: { calories: 600, protein_g: 0 },
+      reason: null,
+    });
+  });
+
+  it.each([
+    ["exactly use up", 2200],
+    ["exceed", 2201],
+  ])("gives no aim when the daily items %s the calorie target", (_label, calories) => {
+    expect(mealAim(TARGETS, [item(calories, 25)], 3)).toEqual({
+      aim: null,
+      reason: "daily_covers_target",
+    });
+  });
+
+  it("treats a leftover that rounds to 0 kcal per meal as covered, not as an aim of 0", () => {
+    expect(mealAim(TARGETS, [item(2199, 25)], 3)).toEqual({
+      aim: null,
+      reason: "daily_covers_target",
     });
   });
 });

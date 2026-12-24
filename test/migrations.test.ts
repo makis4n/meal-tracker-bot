@@ -38,3 +38,23 @@ describe("0004_saved_meal_numbers", () => {
     await expect(insert(1, "bread", 2)).rejects.toThrow(/UNIQUE constraint failed/);
   });
 });
+
+describe("0006_plan", () => {
+  it("leaves the number of meals unset and nothing daily on existing rows", async () => {
+    const split = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0006_"));
+    expect(split).toBeGreaterThan(0);
+    await reset();
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split));
+    await insert(1, "shake", 1);
+    await env.DB.prepare("INSERT INTO chat_settings (chat_id, summary_minutes) VALUES (1, 1230)").run();
+
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+    expect(await rows("SELECT name, daily FROM saved_meals")).toEqual([
+      { name: "shake", daily: 0 },
+    ]);
+    expect(await rows("SELECT summary_minutes, main_meals FROM chat_settings")).toEqual([
+      { summary_minutes: 1230, main_meals: null },
+    ]);
+  });
+});
