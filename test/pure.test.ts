@@ -497,7 +497,7 @@ describe("aimError", () => {
 
 describe("helpText", () => {
   it.each(
-    "undo check suggest today week weight save meals forget recipe goal targets plan daily summary memory".split(
+    "undo check suggest today week export weight save meals forget recipe goal targets plan daily summary memory".split(
       " ",
     ),
   )("starts a line with /%s", (command) => {

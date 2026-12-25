@@ -29,6 +29,12 @@ export interface TelegramApi {
     text: string,
     opts?: { replyToMessageId?: number; html?: boolean },
   ): Promise<{ message_id: number }>;
+  /** Send a text file, with a plain text caption under it. */
+  sendDocument(
+    chatId: number,
+    file: { name: string; content: string; mediaType: string },
+    caption: string,
+  ): Promise<void>;
   sendChatAction(chatId: number, action: "typing"): Promise<void>;
   downloadFile(fileId: string): Promise<{ bytes: ArrayBuffer; mediaType: string }>;
 }
@@ -58,13 +64,15 @@ const MEDIA_TYPES: Record<string, string> = {
  *   messages never contain the token or request URL.
  */
 export function createTelegramApi(botToken: string): TelegramApi {
-  async function call<T>(method: string, body: unknown): Promise<T> {
+  async function call<T>(method: string, body: object): Promise<T> {
     let data: ApiResponse<T>;
     try {
       const response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
+        // A form sets its own content type, which holds the boundary between its parts.
+        ...(body instanceof FormData
+          ? { body }
+          : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       });
       data = await response.json<ApiResponse<T>>();
     } catch {
@@ -90,6 +98,14 @@ export function createTelegramApi(botToken: string): TelegramApi {
             ? undefined
             : { message_id: opts.replyToMessageId, allow_sending_without_reply: true },
       });
+    },
+
+    async sendDocument(chatId, file, caption) {
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+      form.append("caption", caption);
+      form.append("document", new Blob([file.content], { type: file.mediaType }), file.name);
+      await call<object>("sendDocument", form);
     },
 
     async sendChatAction(chatId, action) {

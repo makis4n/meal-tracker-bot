@@ -18,6 +18,7 @@ import {
   type MealEstimate,
   type Remembering,
 } from "./estimate";
+import { buildExport, parseExportDays } from "./export";
 import {
   formatCheckReply,
   formatDailyMeals,
@@ -110,6 +111,8 @@ const DOCUMENT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gi
 // A message sent this soon after a meal may be a correction of it, even without a reply.
 const FOLLOW_UP_WINDOW_SECONDS = 60 * 60;
 const SUMMARY_USAGE = "Usage: /summary 2300 sets the time. /summary turns it off or on.";
+const EXPORT_USAGE = "Usage: /export sends every meal. /export 30 sends the last 30 days.";
+const EXPORT_FAILED = "Couldn't send the export. Try again.";
 const GOAL_USAGE = "Usage: /goal 1950 150 (500-10,000 kcal, 10-500 g protein)";
 const SAVE_USAGE =
   "Usage: /save breakfast saves the last meal or recipe, or the one you reply to. Names are up to 40 characters, not just a number.";
@@ -504,6 +507,28 @@ async function handleCommand(
         return { date, totals: byDate.get(date) ?? null };
       });
       await send(formatWeek(days));
+      return;
+    }
+    case "export": {
+      const days = parseExportDays(command.args);
+      if (days === null) {
+        await send(EXPORT_USAGE);
+        return;
+      }
+      const from = days === "all" ? null : addDays(today, 1 - days);
+      const meals = await store.mealsSince(db, chatId, from);
+      if (meals.length === 0) {
+        await send(from ? `No meals logged since ${formatDateLabel(from)}.` : "No meals logged yet.");
+        return;
+      }
+      try {
+        for (const { name, caption, content } of buildExport(meals, config.timeZone)) {
+          await telegram.sendDocument(chatId, { name, content, mediaType: "text/csv" }, caption);
+        }
+      } catch (error) {
+        console.error("Export failed", error);
+        await send(EXPORT_FAILED);
+      }
       return;
     }
     case "undo": {

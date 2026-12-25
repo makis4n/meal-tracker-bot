@@ -537,6 +537,7 @@ export function helpText(): string {
     "<b>Progress</b>",
     "/today - meals and totals",
     "/week - the last 7 days",
+    "/export - your meals as spreadsheet files",
     "/weight 74.2 - log your weight",
     "",
     "<b>Saved meals</b>",

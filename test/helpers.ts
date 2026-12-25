@@ -30,6 +30,8 @@ export class FakeTelegram implements TelegramApi {
     /** Present only for messages sent in HTML mode. */
     html?: true;
   }[] = [];
+  documents: { chatId: number; name: string; caption: string; content: string }[] = [];
+  documentError: Error | null = null;
   actions: number[] = [];
   downloads: string[] = [];
   downloadError: Error | null = null;
@@ -51,6 +53,15 @@ export class FakeTelegram implements TelegramApi {
       ...(opts?.html ? { html: true as const } : {}),
     });
     return { message_id: messageId };
+  }
+
+  async sendDocument(
+    chatId: number,
+    { name, content }: { name: string; content: string },
+    caption: string,
+  ) {
+    if (this.documentError) throw this.documentError;
+    this.documents.push({ chatId, name, caption, content });
   }
 
   async sendChatAction(chatId: number) {

@@ -1,4 +1,5 @@
 import type { MealEstimate } from "./estimate";
+import type { ExportMeal } from "./export";
 
 export interface MealRow {
   id: number;
@@ -352,6 +353,29 @@ export async function mealsForDate(
     .prepare("SELECT * FROM meals WHERE chat_id = ? AND local_date = ? ORDER BY logged_at, id")
     .bind(chatId, date)
     .all<MealRow>();
+  return results;
+}
+
+/**
+ * List meals for an export, from a date onwards.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param fromDate First date as YYYY-MM-DD, or null for every meal.
+ * @returns The meals, oldest first.
+ */
+export async function mealsSince(
+  db: D1Database,
+  chatId: number,
+  fromDate: string | null,
+): Promise<ExportMeal[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT local_date, logged_at, description, calories, protein_g FROM meals
+       WHERE chat_id = ? AND local_date >= ? ORDER BY local_date, logged_at, id`,
+    )
+    .bind(chatId, fromDate ?? "")
+    .all<ExportMeal>();
   return results;
 }
 

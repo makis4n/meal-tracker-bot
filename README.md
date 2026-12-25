@@ -112,6 +112,8 @@ There is no limit on how much a friend can use. Set a monthly spend limit in the
 | --- | --- |
 | `/today` | Today's meals and totals |
 | `/week` | The last 7 days and their average |
+| `/export` | Send every logged meal as two CSV files: one row per meal, and one row per day with its totals. Days with nothing logged are left out |
+| `/export 30` | The same for the last 30 days, counting today |
 | `/check mcspicy meal upsize` | A meal's calories and protein, without logging it. Also works as a photo caption. Reply "log it" to log exactly what was shown |
 | `/suggest mcdonalds` | What to order at a restaurant to fit your targets. Needs web search. Reply with an option's number to log it |
 | `/undo` | Remove the last logged meal |

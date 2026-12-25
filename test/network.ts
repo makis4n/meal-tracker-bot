@@ -4,7 +4,10 @@ export const unexpectedFetches: string[] = [];
 
 export interface FetchCall {
   url: string;
+  /** The parsed JSON, or the form of an upload. */
   body: unknown;
+  /** Only for an upload: the headers set besides the ones fetch adds. */
+  uploadHeaders?: HeadersInit | null;
 }
 
 /**
@@ -19,7 +22,12 @@ export function stubFetch(route: (url: string) => Response | undefined): FetchCa
       unexpectedFetches.push(url);
       throw new Error(`Unexpected fetch in test: ${url}`);
     }
-    calls.push({ url, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
+    const body = init?.body;
+    calls.push({
+      url,
+      body: typeof body === "string" ? JSON.parse(body) : body instanceof FormData ? body : undefined,
+      ...(body instanceof FormData ? { uploadHeaders: init?.headers ?? null } : {}),
+    });
     return response;
   });
   return calls;

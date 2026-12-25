@@ -103,6 +103,40 @@ describe("sendMessage formatting", () => {
   });
 });
 
+describe("sendDocument", () => {
+  const file = { name: "meals.csv", content: "\uFEFFMeal\r\nKöttbullar\r\n", mediaType: "text/csv" };
+
+  it("uploads the file as a form, leaving the content type to fetch", async () => {
+    const calls = stubFetch((url) =>
+      url === `${API}/sendDocument`
+        ? Response.json({ ok: true, result: { message_id: 7 } })
+        : undefined,
+    );
+
+    await api.sendDocument(1, file, "Every meal");
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.uploadHeaders).toBeNull();
+    const form = calls[0]?.body as FormData;
+    expect(form.get("chat_id")).toBe("1");
+    expect(form.get("caption")).toBe("Every meal");
+    const sent = form.get("document") as unknown as File;
+    expect(sent.name).toBe("meals.csv");
+    expect(sent.type).toBe("text/csv");
+    expect(new Uint8Array(await sent.arrayBuffer())).toEqual(
+      new TextEncoder().encode(file.content),
+    );
+  });
+
+  it("reports a rejected upload without the token", async () => {
+    stubFetch(() => Response.json({ ok: false, error_code: 400, description: "Bad Request" }));
+
+    const error = await errorOf(api.sendDocument(1, file, ""));
+
+    expect(error.message).toBe("Telegram sendDocument failed: 400 Bad Request");
+  });
+});
+
 describe("downloadFile", () => {
   it.each([
     ["photos/a.jpg", "image/jpeg"],
