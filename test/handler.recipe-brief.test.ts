@@ -5,13 +5,13 @@ import type { Recipe, RecipeChange } from "../src/recipe";
 import { createBot, type FakeEstimator, NOON, OWNER, rows, savedMeals } from "./helpers";
 
 const CHANGE_NOT_APPLIED =
-  "I couldn't apply that to the recipe. Say what to change, for example: make it 6 portions.";
-const TOO_OLD = "That recipe is too old to change. Send /recipe again with what you want.";
-const MISSED_AIM = "Could not get within 10% of your aim with these ingredients.";
+  "I couldn't apply that. Say what to change, for example: make it 6 portions.";
+const TOO_OLD = "That recipe is too old to change. Use /recipe to make a new one.";
+const MISSED_AIM = "Couldn't get within 10% of your aim with these ingredients.";
 const OFF_AIM = "This puts a portion more than 10% off your aim.";
 const ALTERNATIVES = ["courgette (160 g)", "baby corn (150 g)"];
 const OFFERED =
-  "You could use instead: courgette (160 g), baby corn (150 g). Reply with one to add it.";
+  "Alternatives: courgette (160 g), baby corn (150 g). Reply with one to add it.";
 const SUMMARY = "Left out the pepper. It works without it.";
 
 type Bot = ReturnType<typeof createBot>;
@@ -128,7 +128,7 @@ describe("short answer to a change", () => {
   it("shows and remembers only the first three alternatives", async () => {
     const { telegram } = await changed(short(updated, { alternatives: ["a", "b", "c", "d"] }));
 
-    expect(telegram.lastText).toContain("You could use instead: a, b, c. Reply with one to add it.");
+    expect(telegram.lastText).toContain("Alternatives: a, b, c. Reply with one to add it.");
     expect((await storedRecipes()).at(-1)!.request).toBe(
       "stew\nChange: no peppers. Offered instead: a, b, c.",
     );

@@ -7,7 +7,7 @@ import { createBot, estimateOf, meals, notAMeal, OWNER, rowCounts, rows } from "
 
 const FACT = "Rice portions are about 250 g cooked.";
 const remembered = (fact: string) =>
-  `Remembered: ${fact}\n/memory shows and changes what I know.`;
+  `Remembered: ${fact}\n/memory shows or changes it.`;
 
 const meal = estimateOf("Rice bowl", 500, 20);
 const withFact = (remember = FACT) => ({ ...meal, remember });
@@ -150,7 +150,7 @@ describe("a reply to the Remembered message", () => {
     await bot.send({ text: "no, that's wrong", reply_to_message: bot.replyTo(lastId(bot)) });
 
     expect(bot.telegram.lastText).toBe(
-      "That message isn't tied to a logged meal. To log something new, send it without replying.",
+      "That isn't a logged meal. To log something new, send it without replying.",
     );
     expect(await note("food")).toBe(FACT);
   });

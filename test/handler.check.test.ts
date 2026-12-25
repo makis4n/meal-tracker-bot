@@ -14,12 +14,12 @@ import {
 } from "./helpers";
 
 const USAGE = "Usage: /check mcspicy meal upsize, or send a photo with /check as its caption.";
-const NOT_FOUND = "I couldn't find a meal in that. Send a photo, or describe what you ate.";
-const FAILED = "Couldn't estimate that one. Try again, or add a caption with what it is.";
+const NOT_FOUND = "I couldn't find a meal in that. Send a photo or describe what you ate.";
+const FAILED = "Couldn't estimate that. Try again, or describe it in more detail.";
 const UNREADABLE = "I can't read that file. Send it as a photo instead.";
 const IN_CAPTION =
-  "Commands don't work as a photo caption. Send the command as a text message, or send the photo with a normal caption.";
-const REPLY_HINT = 'To log that meal, send "log it". To check something else, send /check again.';
+  "Only /check works as a photo caption. Send other commands as text.";
+const REPLY_HINT = 'Send "log it" to log that meal, or /check to check another.';
 
 const photo = [{ file_id: "p1", width: 800, height: 600 }];
 const image = { base64: "AQID", mediaType: "image/png" };
@@ -89,7 +89,7 @@ describe("/check as text", () => {
         "• Burger, 100 g: 650 kcal, 45 g",
         "Confidence: medium.",
         "",
-        "Not logged. With it, today would be: 1,550 / 1,950 kcal · 85 / 150 g protein",
+        "Not logged. Today with it: 1,550 / 1,950 kcal · 85 / 150 g protein",
         'Send "log it" to log it.',
       ].join("\n"),
     );
@@ -108,7 +108,7 @@ describe("/check as text", () => {
         "• Rice, 200 g: 260 kcal, 5.3 g",
         "Confidence: high. Oil is a guess.",
         "",
-        "Not logged. With it, today would be: 508 kcal · 51.6 g protein",
+        "Not logged. Today with it: 508 kcal · 51.6 g protein",
         'Send "log it" to log it.',
       ].join("\n"),
     );
@@ -123,7 +123,7 @@ describe("/check as text", () => {
 
     await bot.send({ text: "/check burger", date: at("2026-12-22T11:00:00Z") });
 
-    expect(bot.telegram.lastText).toContain("today would be: 850 kcal · 55 g protein");
+    expect(bot.telegram.lastText).toContain("Today with it: 850 kcal · 55 g protein");
   });
 
   it("stores nothing and leaves /today as it was", async () => {
@@ -277,7 +277,7 @@ describe("/check as a photo caption", () => {
     expect(estimator.estimates).toEqual([{ image }]);
     expect(telegram.sent).toMatchObject([{ replyTo: 1 }]);
     expect(telegram.lastText).toContain(
-      "\nNot logged. With it, today would be: 650 kcal · 45 g protein",
+      "\nNot logged. Today with it: 650 kcal · 45 g protein",
     );
     expect(await rowCounts()).toMatchObject(NOTHING_KEPT);
   });

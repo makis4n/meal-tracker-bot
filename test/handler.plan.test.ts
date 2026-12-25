@@ -14,19 +14,19 @@ import {
 } from "./helpers";
 
 const PLAN_USAGE =
-  "Usage: /plan 3 sets how many main meals you eat a day (1 to 8). /plan alone shows your plan.";
+  "Usage: /plan 3 sets your main meals a day (1 to 8). /plan shows your plan.";
 const DAILY_USAGE =
-  "Usage: /daily protein, or its number, marks or unmarks a saved meal you have every day.";
+  "Usage: /daily protein, or its number, marks or unmarks a saved meal you eat every day.";
 const DAILY_HINT =
-  "/daily protein, or its number, marks or unmarks a saved meal you have every day.";
+  "/daily protein, or its number, marks or unmarks a saved meal you eat every day.";
 const PLAN_HINT =
-  "/plan 4 changes the number of meals. /daily protein marks a saved meal you have every day.";
-const NOTHING_DAILY = "Nothing is marked as daily.";
-const COVERED = "Your daily items already cover your calorie target, so there is no aim per meal.";
+  "/plan 4 changes the number. /daily protein marks a saved meal you eat every day.";
+const NOTHING_DAILY = "No daily meals.";
+const COVERED = "Your daily meals already cover your calorie target, so there is no aim per meal.";
 const NO_TARGETS = "No targets set, so there is no aim per meal. /goal 1950 150 sets them.";
 const DEFAULT_AIM = "Each main meal aims for 733 kcal and 50 g protein.";
-const MARKED = '"shake" now counts as something you have every day.';
-const UNMARKED = '"shake" no longer counts as something you have every day.';
+const MARKED = '"shake" is now a daily meal.';
+const UNMARKED = '"shake" is no longer a daily meal.';
 
 /** The whole /plan reply. */
 const planText = (first: string, daily: string, aim: string) =>
@@ -255,7 +255,7 @@ describe("/daily", () => {
 
     await bot.send({ text: "/daily 2" });
 
-    expect(bot.telegram.lastText).toMatch(/^"yoghurt" now counts /);
+    expect(bot.telegram.lastText).toMatch(/^"yoghurt" is now a daily meal\./);
     expect(await dailyFlags()).toEqual([
       { name: "shake", daily: 0 },
       { name: "yoghurt", daily: 1 },
@@ -381,9 +381,9 @@ describe("/daily", () => {
 
 describe("/recipe with a plan", () => {
   const COVERED_RECIPE =
-    "Your daily items already cover your calorie target, so portions are not sized to a goal.";
+    "Your daily meals already cover your calorie target, so portions aren't sized to it.";
   const NO_TARGETS_RECIPE =
-    "No targets set, so portions are not sized to a goal. /goal 1950 150 sets them.";
+    "No targets set, so portions aren't sized to them. /goal 1950 150 sets them.";
   const rice: Recipe = {
     is_recipe: true,
     title: "Rice",

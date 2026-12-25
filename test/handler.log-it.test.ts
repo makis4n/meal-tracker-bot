@@ -17,13 +17,13 @@ import {
   STRANGER,
 } from "./helpers";
 
-const CHECK_HINT = 'To log that meal, send "log it". To check something else, send /check again.';
+const CHECK_HINT = 'Send "log it" to log that meal, or /check to check another.';
 const OPTION_HINT = "To log one of these, send its number.";
 const WHICH = "Which one? Send its number.";
 const ALREADY = "That one is already logged.";
-const NOTHING = "There is nothing to log. Use /check first, or describe what you ate.";
+const NOTHING = "Nothing to log. Describe what you ate, or /check a meal first.";
 const NO_MEAL_TO_CORRECT =
-  "That message isn't tied to a logged meal. To log something new, send it without replying.";
+  "That isn't a logged meal. To log something new, send it without replying.";
 
 const photo = [{ file_id: "p1", width: 800, height: 600 }];
 
@@ -129,7 +129,7 @@ describe('"log it" after /check', () => {
         "Confidence: high. Oil is a guess.",
         "",
         "Today: 508 kcal · 51.6 g protein",
-        "Reply to this message to correct it.",
+        "Reply to correct it.",
       ].join("\n"),
     );
     expect(await links()).toEqual([
@@ -409,7 +409,7 @@ describe("choosing a suggested option", () => {
           `Confidence: ${confidence}. ${note}`,
           "",
           `Today: ${calories} kcal · ${protein_g} g protein`,
-          "Reply to this message to correct it.",
+          "Reply to correct it.",
         ].join("\n"),
       );
       expect(await links()).toEqual([
@@ -779,7 +779,7 @@ describe("dead ends and wrong targets", () => {
 
     expect(await meals()).toEqual([]);
     expect(bot.telegram.lastText).toBe(
-      "There is nothing to log. Use /check first, or describe what you ate.",
+      "Nothing to log. Describe what you ate, or /check a meal first.",
     );
   });
 

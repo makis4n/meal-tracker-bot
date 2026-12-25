@@ -15,8 +15,8 @@ import {
   NOTHING_STORED,
 } from "./helpers";
 
-const NOT_FOUND = "I couldn't find a meal in that. Send a photo, or describe what you ate.";
-const FAILED = "Couldn't estimate that one. Try again, or add a caption with what it is.";
+const NOT_FOUND = "I couldn't find a meal in that. Send a photo or describe what you ate.";
+const FAILED = "Couldn't estimate that. Try again, or describe it in more detail.";
 const photo = [{ file_id: "p1", width: 800, height: 600 }];
 
 describe("photo messages", () => {
@@ -187,7 +187,7 @@ describe("corrections", () => {
 
     expect(await meals()).toEqual(before);
     expect(telegram.sent.at(-1)).toMatchObject({
-      text: "I didn't understand that correction, so the meal is unchanged.",
+      text: "I didn't understand that. The meal is unchanged.",
       replyTo: 2,
     });
   });
@@ -223,7 +223,7 @@ describe("corrections", () => {
     await send({ text: "it was large", reply_to_message: replyTo(1000) });
 
     expect(telegram.lastText).toBe(
-      "That message isn't tied to a logged meal. To log something new, send it without replying.",
+      "That isn't a logged meal. To log something new, send it without replying.",
     );
     expect(estimator.revisions).toEqual([]);
     expect(await meals()).toEqual([]);
@@ -243,7 +243,7 @@ describe("corrections", () => {
 });
 
 describe("text sent shortly after a meal, not as a reply", () => {
-  const UPDATED = "Updated the meal you logged earlier.";
+  const UPDATED = "Updated your earlier meal.";
 
   /** A photo meal at noon; the follow-up text arrives `minutesLater`. */
   async function afterPhotoMeal(minutesLater: number) {
@@ -421,7 +421,7 @@ describe("logging a saved meal by name", () => {
         "Confidence: high. Weighed.",
         "",
         "Today: 840 kcal · 69 g protein",
-        "Reply to this message to correct it.",
+        "Reply to correct it.",
       ].join("\n"),
     });
   });
@@ -579,7 +579,7 @@ describe("logging a saved meal by number", () => {
         "Confidence: medium.",
         "",
         "Today: 920 kcal · 50.5 g protein",
-        "Reply to this message to correct it.",
+        "Reply to correct it.",
       ].join("\n"),
     });
   });

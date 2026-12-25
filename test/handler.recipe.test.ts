@@ -18,14 +18,14 @@ import {
 } from "./helpers";
 
 const USAGE =
-  'Usage: /recipe japanese curry 840g chicken breast. Add "4 portions" or "600 kcal each" to choose the portion size.';
+  'Usage: /recipe japanese curry 840g chicken breast. You can add "4 portions" or "600 kcal each".';
 const FAILED = "Couldn't make that recipe. Try again, or word it differently.";
 const NOT_A_RECIPE =
-  "I couldn't turn that into a recipe. Name a dish, and optionally the ingredients you have.";
-const NOT_TIED = "That message isn't tied to a logged meal or a recipe.";
-const NO_TARGETS = "No targets set, so portions are not sized to a goal. /goal 1950 150 sets them.";
+  "I couldn't make a recipe from that. Name a dish, plus any ingredients you have.";
+const NOT_TIED = "That isn't a logged meal or a recipe.";
+const NO_TARGETS = "No targets set, so portions aren't sized to them. /goal 1950 150 sets them.";
 const HINT = "Reply with a change, or /save <name> to keep one portion.";
-const MISSED_AIM = "Could not get within 10% of your aim with these ingredients.";
+const MISSED_AIM = "Couldn't get within 10% of your aim with these ingredients.";
 
 /** Sums to 2,328.1 kcal and 218.73 g protein, so 582 kcal and 54.7 g in each of 4 portions. */
 const friedRice: Recipe = {
@@ -356,14 +356,14 @@ describe("saving a recipe portion", () => {
     expect(telegram.lastText).toBe(NOT_TIED);
 
     await send({ text: "/save x" });
-    expect(telegram.lastText).toBe("Nothing logged yet to save.");
+    expect(telegram.lastText).toBe("Nothing to save yet.");
     expect(await savedMeals()).toEqual([]);
   });
 });
 
 describe("messages around a recipe", () => {
   const NEITHER =
-    "I couldn't find a meal or a change to the recipe in that. Say what to change, or describe what you ate.";
+    "I didn't understand that. Say what to change in the recipe, or what you ate.";
 
   /** A lunch at 11:50 Stockholm time, then a recipe at noon. */
   async function lunchThenRecipe() {
@@ -514,7 +514,7 @@ describe("messages around a recipe", () => {
     await send({ caption: "/recipe something with this", ...media });
 
     expect(telegram.lastText).toBe(
-      "Commands don't work as a photo caption. Send the command as a text message, or send the photo with a normal caption.",
+      "Only /check works as a photo caption. Send other commands as text.",
     );
     expect(estimator.estimates).toEqual([]);
     expect(estimator.recipes).toEqual([]);

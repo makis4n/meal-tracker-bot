@@ -15,7 +15,7 @@ import {
   STRANGER,
 } from "./helpers";
 
-const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
+const GOAL_USAGE = "Usage: /goal 1950 150 (500-10,000 kcal, 10-500 g protein)";
 const targets = () => rows("SELECT calories, protein_g FROM targets");
 
 /** Values for a saved meal written straight to the database. */
@@ -136,7 +136,7 @@ describe("/goal", () => {
 });
 
 describe("/undo with a number from /today", () => {
-  const USAGE = "Usage: /undo removes the last meal. /undo 2 removes meal 2 in today's /today list.";
+  const USAGE = "Usage: /undo removes the last meal. /undo 2 removes meal 2 in /today.";
 
   /** Breakfast, lunch and dinner today, logged in that order. */
   async function threeMeals() {
@@ -295,7 +295,7 @@ describe("/week", () => {
 
 describe("/summary", () => {
   const USAGE =
-    "Usage: /summary 2300 sets the time (24-hour clock). /summary alone turns it off or on.";
+    "Usage: /summary 2300 sets the time. /summary turns it off or on.";
   const settings = () =>
     rows("SELECT summary_minutes, summary_enabled, last_summary_date FROM chat_settings");
 
@@ -382,7 +382,7 @@ describe("/summary", () => {
 
 describe("/save", () => {
   const USAGE =
-    "Usage: /save <name> (up to 40 characters, not just a number), as a reply to an estimate or a recipe, or right after one.";
+    "Usage: /save breakfast saves the last meal or recipe, or the one you reply to. Names are up to 40 characters, not just a number.";
 
   /** Two logged meals: oats (messages 1 and 1000), then a newer lunch. */
   async function withTwoMeals() {
@@ -432,7 +432,7 @@ describe("/save", () => {
 
     await send({ text: "/save oats", reply_to_message: replyTo(5555) });
 
-    expect(telegram.lastText).toBe("That message isn't tied to a logged meal or a recipe.");
+    expect(telegram.lastText).toBe("That isn't a logged meal or a recipe.");
     expect(await savedMeals()).toEqual([]);
   });
 
@@ -441,7 +441,7 @@ describe("/save", () => {
 
     await send({ text: "/save oats" });
 
-    expect(telegram.lastText).toBe("Nothing logged yet to save.");
+    expect(telegram.lastText).toBe("Nothing to save yet.");
     expect(await savedMeals()).toEqual([]);
   });
 
@@ -556,7 +556,7 @@ describe("/save", () => {
 });
 
 describe("/meals", () => {
-  const HINT = "Send a number or a name to log it. /forget <number or name> removes one.";
+  const HINT = "Send a number or name to log one. /forget 1 deletes number 1.";
 
   it("explains how to save one when there are none", async () => {
     const { send, telegram } = createBot();
@@ -564,7 +564,7 @@ describe("/meals", () => {
     await send({ text: "/meals" });
 
     expect(telegram.lastText).toBe(
-      "No saved meals yet. Reply to an estimate with /save <name> to save one.",
+      "No saved meals yet. /save breakfast saves your last meal.",
     );
   });
 
@@ -706,7 +706,7 @@ describe("/forget", () => {
 
     await send({ text: "/forget" });
 
-    expect(telegram.lastText).toBe("Usage: /forget <number or name>");
+    expect(telegram.lastText).toBe("Usage: /forget breakfast, or its number in /meals");
     expect(await savedMeals()).toHaveLength(1);
   });
 });

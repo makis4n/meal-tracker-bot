@@ -19,11 +19,11 @@ import {
 
 const CHANGE_FAILED = "Couldn't change that recipe. Try again, or word it differently.";
 const CHANGE_NOT_APPLIED =
-  "I couldn't apply that to the recipe. Say what to change, for example: make it 6 portions.";
-const TOO_OLD = "That recipe is too old to change. Send /recipe again with what you want.";
+  "I couldn't apply that. Say what to change, for example: make it 6 portions.";
+const TOO_OLD = "That recipe is too old to change. Use /recipe to make a new one.";
 const NOT_TIED_REPLY =
-  "That message isn't tied to a logged meal. To log something new, send it without replying.";
-const MISSED_AIM = "Could not get within 10% of your aim with these ingredients.";
+  "That isn't a logged meal. To log something new, send it without replying.";
+const MISSED_AIM = "Couldn't get within 10% of your aim with these ingredients.";
 const HINT = "Reply with a change, or /save <name> to keep one portion.";
 
 /** `/goal 3000 150` with three main meals, so 10% is exactly 100 kcal and 5 g. */

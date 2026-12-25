@@ -75,58 +75,52 @@ export interface Deps {
 }
 
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
-const NOT_A_MEAL = "I couldn't find a meal in that. Send a photo, or describe what you ate.";
+const NOT_A_MEAL = "I couldn't find a meal in that. Send a photo or describe what you ate.";
 const NOT_A_MEAL_AFTER_RECIPE =
-  "I couldn't find a meal or a change to the recipe in that. Say what to change, or describe what you ate.";
+  "I didn't understand that. Say what to change in the recipe, or what you ate.";
 const COMMAND_IN_CAPTION =
-  "Commands don't work as a photo caption. Send the command as a text message, or send the photo with a normal caption.";
-const ESTIMATE_FAILED =
-  "Couldn't estimate that one. Try again, or add a caption with what it is.";
+  "Only /check works as a photo caption. Send other commands as text.";
+const ESTIMATE_FAILED = "Couldn't estimate that. Try again, or describe it in more detail.";
 const CORRECTION_FAILED = "Couldn't apply that correction. Reply again to retry.";
 const NO_MEAL_TO_CORRECT =
-  "That message isn't tied to a logged meal. To log something new, send it without replying.";
+  "That isn't a logged meal. To log something new, send it without replying.";
 const ALREADY_LOGGED = "That one is already logged.";
-const CHECK_REPLY_HINT =
-  'To log that meal, send "log it". To check something else, send /check again.';
+const CHECK_REPLY_HINT = 'Send "log it" to log that meal, or /check to check another.';
 // How long the bot waits for the answer to its question about body details.
 const BODY_ANSWER_WINDOW_SECONDS = 10 * 60;
 const BODY_ASK = [
-  "Tell me your height, weight, age, sex, how active you are, and whether you want to lose, maintain or gain weight.",
+  "In your next message, send your height, weight, age, sex, activity level and goal (lose, maintain or gain weight).",
   "For example: 178 cm, 74 kg, 31, male, moderately active, losing weight",
-  "Send it as your next message.",
 ].join("\n");
 const BODY_READY = "Send /targets for suggested daily targets.";
-const NOTHING_TO_LOG = "There is nothing to log. Use /check first, or describe what you ate.";
+const NOTHING_TO_LOG = "Nothing to log. Describe what you ate, or /check a meal first.";
 const WHICH_OPTION = "Which one? Send its number.";
 const OPTION_REPLY_HINT = "To log one of these, send its number.";
 const UNREADABLE_FILE = "I can't read that file. Send it as a photo instead.";
 const CHECK_USAGE = "Usage: /check mcspicy meal upsize, or send a photo with /check as its caption.";
 const SUGGEST_USAGE = "Usage: /suggest mcdonalds";
-const SEARCH_OFF = "Web search is turned off, so menus can't be looked up.";
+const SEARCH_OFF = "Web search is off, so I can't look up menus.";
 const SUGGEST_FAILED = "Couldn't look that up. Try again, or check the name.";
 const NO_MENU = "I couldn't find a menu for that. Try the full name, or add the city.";
 // Telegram re-encodes photos as JPEG, but a file arrives as it is, and Claude reads only these.
 const DOCUMENT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 // A message sent this soon after a meal may be a correction of it, even without a reply.
 const FOLLOW_UP_WINDOW_SECONDS = 60 * 60;
-const SUMMARY_USAGE =
-  "Usage: /summary 2300 sets the time (24-hour clock). /summary alone turns it off or on.";
-const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
+const SUMMARY_USAGE = "Usage: /summary 2300 sets the time. /summary turns it off or on.";
+const GOAL_USAGE = "Usage: /goal 1950 150 (500-10,000 kcal, 10-500 g protein)";
 const SAVE_USAGE =
-  "Usage: /save <name> (up to 40 characters, not just a number), as a reply to an estimate or a recipe, or right after one.";
-const UNDO_USAGE =
-  "Usage: /undo removes the last meal. /undo 2 removes meal 2 in today's /today list.";
-const FORGET_USAGE = "Usage: /forget <number or name>";
+  "Usage: /save breakfast saves the last meal or recipe, or the one you reply to. Names are up to 40 characters, not just a number.";
+const UNDO_USAGE = "Usage: /undo removes the last meal. /undo 2 removes meal 2 in /today.";
+const FORGET_USAGE = "Usage: /forget breakfast, or its number in /meals";
 const RECIPE_USAGE =
-  'Usage: /recipe japanese curry 840g chicken breast. Add "4 portions" or "600 kcal each" to choose the portion size.';
+  'Usage: /recipe japanese curry 840g chicken breast. You can add "4 portions" or "600 kcal each".';
 const RECIPE_FAILED = "Couldn't make that recipe. Try again, or word it differently.";
 const NOT_A_RECIPE =
-  "I couldn't turn that into a recipe. Name a dish, and optionally the ingredients you have.";
+  "I couldn't make a recipe from that. Name a dish, plus any ingredients you have.";
 const CHANGE_FAILED = "Couldn't change that recipe. Try again, or word it differently.";
 const CHANGE_NOT_APPLIED =
-  "I couldn't apply that to the recipe. Say what to change, for example: make it 6 portions.";
-const TOO_OLD_TO_CHANGE =
-  "That recipe is too old to change. Send /recipe again with what you want.";
+  "I couldn't apply that. Say what to change, for example: make it 6 portions.";
+const TOO_OLD_TO_CHANGE = "That recipe is too old to change. Use /recipe to make a new one.";
 // Texts that ask to see a recipe again, which needs no model call.
 const FULL_RECIPE_REQUESTS = [
   "full recipe",
@@ -140,19 +134,18 @@ const FULL_RECIPE_REQUESTS = [
 const MAX_ALTERNATIVES = 3;
 // The webhook must answer in bounded time, so a slow first recipe call gets no second one.
 const ADJUST_ONLY_WITHIN_MS = 30_000;
-const PLAN_USAGE =
-  "Usage: /plan 3 sets how many main meals you eat a day (1 to 8). /plan alone shows your plan.";
+const PLAN_USAGE = "Usage: /plan 3 sets your main meals a day (1 to 8). /plan shows your plan.";
 const DAILY_USAGE =
-  "Usage: /daily protein, or its number, marks or unmarks a saved meal you have every day.";
+  "Usage: /daily protein, or its number, marks or unmarks a saved meal you eat every day.";
 // Main meals in a day for a chat that has not set a number with /plan.
 const DEFAULT_MAIN_MEALS = 3;
 const MEMORY_SECTIONS: readonly MemorySection[] = ["food", "place", "recipes", "body"];
 const MEMORY_USAGE =
-  "Usage: /memory food my plates are 27 cm. The sections are food, place, recipes and body.";
-const MEMORY_TOO_LONG = `That is too long. Keep it under ${NOTE_LIMIT} characters.`;
+  "Usage: /memory food my plates are 27 cm. Sections: food, place, recipes, body.";
+const MEMORY_TOO_LONG = `Too long. The limit is ${NOTE_LIMIT} characters.`;
 const BODY_UNREADABLE = "I couldn't read that into numbers just now. /targets will try again.";
 const BODY_RETRY = "I couldn't read that just now. Send it again.";
-const BODY_FULL = `That would make your body note too long. Send /memory body with the whole note, in under ${NOTE_LIMIT} characters.`;
+const BODY_FULL = `That makes your body note too long. Send the whole note again with /memory body, in up to ${NOTE_LIMIT} characters.`;
 const WEIGHT_USAGE = "Usage: /weight 74.2";
 const NO_WEIGHT = "No weight logged. /weight 74.2 logs one.";
 // The days, today included, within which an earlier weight is worth comparing with.
@@ -558,7 +551,7 @@ async function handleCommand(
         meal = mealId === null ? null : await store.getMeal(db, mealId);
         if (!meal) recipe = await store.findRecipeByMessage(db, chatId, targetId);
         if (!meal && !recipe) {
-          await send("That message isn't tied to a logged meal or a recipe.");
+          await send("That isn't a logged meal or a recipe.");
           return;
         }
       } else {
@@ -568,7 +561,7 @@ async function handleCommand(
       }
       const source = recipe ? recipeValues(recipe) : meal;
       if (!source) {
-        await send("Nothing logged yet to save.");
+        await send("Nothing to save yet.");
         return;
       }
       const { replaced, number } = await store.saveMeal(db, chatId, name, source, message.date);
@@ -997,7 +990,7 @@ async function learn(
       await store.setMemoryNote(deps.db, chatId, section, added);
       await deps.telegram.sendMessage(
         chatId,
-        `Remembered: ${cleanFact(fact)}\n/memory shows and changes what I know.`,
+        `Remembered: ${cleanFact(fact)}\n/memory shows or changes it.`,
       );
     } else if (noteIsFull(note, fact)) {
       const name = section === "food" ? "food" : "recipe";
@@ -1611,11 +1604,7 @@ async function correctMeal(
   );
   if (!estimate) return;
   if (!estimate.is_meal) {
-    const sent = await reply(
-      message,
-      "I didn't understand that correction, so the meal is unchanged.",
-      deps,
-    );
+    const sent = await reply(message, "I didn't understand that. The meal is unchanged.", deps);
     await store.linkMessage(deps.db, message.chat.id, message.message_id, meal.id);
     await store.linkMessage(deps.db, message.chat.id, sent.message_id, meal.id);
     return;

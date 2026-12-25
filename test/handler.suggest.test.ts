@@ -14,7 +14,7 @@ import {
 } from "./helpers";
 
 const USAGE = "Usage: /suggest mcdonalds";
-const SEARCH_OFF = "Web search is turned off, so menus can't be looked up.";
+const SEARCH_OFF = "Web search is off, so I can't look up menus.";
 const FAILED = "Couldn't look that up. Try again, or check the name.";
 const NO_MENU = "I couldn't find a menu for that. Try the full name, or add the city.";
 
@@ -98,8 +98,8 @@ describe("/suggest", () => {
         "1. Single cheeseburger, no fries: 520 kcal, 28 g protein. Lean for a burger.",
         "2. Chicken salad: ~450 kcal, ~38 g protein. Most protein for the calories.",
         "",
-        "~ marks an estimate; the others are published figures.",
-        "To log an option, send its number, for example 1.",
+        "~ means estimated.",
+        "Send an option's number to log it.",
       ].join("\n"),
     );
   });

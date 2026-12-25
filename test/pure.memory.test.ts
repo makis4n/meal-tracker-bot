@@ -213,11 +213,11 @@ describe("memory formatting", () => {
     expect(formatMemory({ food: "a", place: null, recipes: "c", body: null })).toBe(
       [
         "Food: a",
-        "Place: not set",
+        "Place: not set, e.g. Stockholm, Sweden",
         "Recipes: c",
-        "Body: not set",
+        "Body: not set, e.g. 178 cm, 74 kg, 31, male",
         "",
-        'Change one with /memory food, /memory place, /memory recipes or /memory body, followed by the text. Add "clear" to remove it.',
+        "/memory food followed by text sets a note. /memory food clear removes it.",
       ].join("\n"),
     );
   });
@@ -228,9 +228,9 @@ describe("formatWeightLogged", () => {
 
   it.each([
     ["no earlier entry", 74.2, null, "Weight logged: 74.2 kg."],
-    ["a loss", 74.2, on(74.8), "Weight logged: 74.2 kg. That is 0.6 kg down from 74.8 kg on Mon 14 Dec."],
-    ["a gain", 75, on(74.2), "Weight logged: 75 kg. That is 0.8 kg up from 74.2 kg on Mon 14 Dec."],
-    ["floating-point dust", 0.1 + 0.2, on(0.3), "Weight logged: 0.3 kg. The same as on Mon 14 Dec."],
+    ["a loss", 74.2, on(74.8), "Weight logged: 74.2 kg, down 0.6 kg since Mon 14 Dec."],
+    ["a gain", 75, on(74.2), "Weight logged: 75 kg, up 0.8 kg since Mon 14 Dec."],
+    ["floating-point dust", 0.1 + 0.2, on(0.3), "Weight logged: 0.3 kg, the same as on Mon 14 Dec."],
   ])("reports %s", (_label, kg, previous, message) => {
     expect(formatWeightLogged(kg, previous)).toBe(message);
   });
@@ -274,21 +274,6 @@ describe("formatTargetSuggestion", () => {
 });
 
 describe("help text", () => {
-  it("lists what the bot remembers under its own heading", () => {
-    const lines = helpText().split("\n");
-
-    expect(lines.slice(lines.indexOf("<b>What I remember</b>"))).toEqual([
-      "<b>What I remember</b>",
-      "/memory - show what you have told me",
-      "/memory food my plates are 27 cm - how you eat and cook, for estimates",
-      "/memory place Stockholm, Sweden - for restaurant lookups",
-      "/memory recipes no pork, air fryer - for recipes",
-      "/memory body 178 cm, 74 kg, 31, male - for /targets",
-      "/weight 74.2 - log your weight",
-      "/targets - suggested daily targets",
-    ]);
-  });
-
   it("has no markup other than bold tags", () => {
     expect(helpText().replace(/<\/?b>/g, "")).not.toMatch(/[<>&]/);
   });

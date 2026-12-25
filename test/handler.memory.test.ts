@@ -5,29 +5,28 @@ import { EstimateError } from "../src/estimate";
 import { at, createBot, NOTHING_STORED, OWNER, rowCounts, rows, STRANGER } from "./helpers";
 
 const NOTHING_SET = [
-  "Food: not set",
-  "Place: not set",
-  "Recipes: not set",
-  "Body: not set",
+  "Food: not set, e.g. my plates are 27 cm",
+  "Place: not set, e.g. Stockholm, Sweden",
+  "Recipes: not set, e.g. no pork, air fryer",
+  "Body: not set, e.g. 178 cm, 74 kg, 31, male",
   "",
-  'Change one with /memory food, /memory place, /memory recipes or /memory body, followed by the text. Add "clear" to remove it.',
+  "/memory food followed by text sets a note. /memory food clear removes it.",
 ].join("\n");
 const MEMORY_USAGE =
-  "Usage: /memory food my plates are 27 cm. The sections are food, place, recipes and body.";
-const TOO_LONG = "That is too long. Keep it under 800 characters.";
+  "Usage: /memory food my plates are 27 cm. Sections: food, place, recipes, body.";
+const TOO_LONG = "Too long. The limit is 800 characters.";
 const UNREADABLE = "I couldn't read that into numbers just now. /targets will try again.";
 const WEIGHT_USAGE = "Usage: /weight 74.2";
 const NO_WEIGHT = "No weight logged. /weight 74.2 logs one.";
 const NO_BODY = [
-  "Tell me your height, weight, age, sex, how active you are, and whether you want to lose, maintain or gain weight.",
+  "In your next message, send your height, weight, age, sex, activity level and goal (lose, maintain or gain weight).",
   "For example: 178 cm, 74 kg, 31, male, moderately active, losing weight",
-  "Send it as your next message.",
 ].join("\n");
 const READY = "Send /targets for suggested daily targets.";
 const NEXT = "Send that as your next message.";
 const RETRY = "I couldn't read that just now. Send it again.";
 const FULL =
-  "That would make your body note too long. Send /memory body with the whole note, in under 800 characters.";
+  "That makes your body note too long. Send the whole note again with /memory body, in up to 800 characters.";
 const APPLE = {
   is_meal: true,
   description: "Apple",
@@ -341,16 +340,16 @@ describe("/weight with a number", () => {
   });
 
   it.each([
-    ["74.2", "74.8", "That is 0.6 kg down from 74.8 kg on Mon 14 Dec."],
-    ["74.8", "74.2", "That is 0.6 kg up from 74.2 kg on Mon 14 Dec."],
-    ["74.2", "74.2", "The same as on Mon 14 Dec."],
-  ])("compares %s with an earlier %s", async (now, earlier, sentence) => {
+    ["74.2", "74.8", ", down 0.6 kg since Mon 14 Dec."],
+    ["74.8", "74.2", ", up 0.6 kg since Mon 14 Dec."],
+    ["74.2", "74.2", ", the same as on Mon 14 Dec."],
+  ])("compares %s with an earlier %s", async (now, earlier, ending) => {
     const bot = createBot();
     await weigh(bot, earlier, "2026-12-14T11:00:00Z");
 
     await weigh(bot, now);
 
-    expect(bot.telegram.lastText).toBe(`Weight logged: ${now} kg. ${sentence}`);
+    expect(bot.telegram.lastText).toBe(`Weight logged: ${now} kg${ending}`);
   });
 
   it("compares with the latest earlier entry, not the oldest", async () => {
@@ -361,7 +360,7 @@ describe("/weight with a number", () => {
     await weigh(bot, "74");
 
     expect(bot.telegram.lastText).toBe(
-      "Weight logged: 74 kg. That is 1 kg down from 75 kg on Fri 18 Dec.",
+      "Weight logged: 74 kg, down 1 kg since Fri 18 Dec.",
     );
   });
 
@@ -369,7 +368,7 @@ describe("/weight with a number", () => {
     [
       "13 days",
       "2026-12-08",
-      "Weight logged: 74.2 kg. That is 0.6 kg down from 74.8 kg on Tue 8 Dec.",
+      "Weight logged: 74.2 kg, down 0.6 kg since Tue 8 Dec.",
     ],
     ["14 days", "2026-12-07", "Weight logged: 74.2 kg."],
   ])("handles an entry from %s before", async (_label, date, reply) => {
@@ -481,7 +480,7 @@ describe("/targets", () => {
       [
         "Suggested for losing weight: 2,100 kcal and 150 g protein a day.",
         "Maintenance is about 2,650 kcal, from 74.2 kg, 178 cm, age 31, moderately active.",
-        "Send /goal 2100 150 to use them. This is a starting estimate from standard formulas, not medical advice.",
+        "Send /goal 2100 150 to use them. This is an estimate, not medical advice.",
       ].join("\n"),
     );
   });

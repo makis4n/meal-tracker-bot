@@ -36,7 +36,7 @@ const recipePortion = (portion: Macros, aim: Macros | null) => {
   const aimText = aim ? ` (aim ${kcal(aim.calories)} kcal, ${whole(aim.protein_g)} g)` : "";
   return `${kcal(portion.calories)} kcal, ${whole(portion.protein_g)} g protein${aimText}`;
 };
-const MISSED_AIM = "Could not get within 10% of your aim with these ingredients.";
+const MISSED_AIM = "Couldn't get within 10% of your aim with these ingredients.";
 
 /**
  * Human label for a calendar date.
@@ -107,11 +107,11 @@ export function formatEstimateReply(input: {
   updated?: boolean;
 }): string {
   return [
-    ...(input.updated ? ["Updated the meal you logged earlier."] : []),
+    ...(input.updated ? ["Updated your earlier meal."] : []),
     ...mealLines(input.meal),
     "",
     formatTotalsLine(input.dayLabel, input.totals, input.targets),
-    "Reply to this message to correct it.",
+    "Reply to correct it.",
   ].join("\n");
 }
 
@@ -131,7 +131,7 @@ export function formatCheckReply(input: {
   return [
     ...mealLines(input.meal),
     "",
-    formatTotalsLine("Not logged. With it, today would be", input.totals, input.targets),
+    formatTotalsLine("Not logged. Today with it", input.totals, input.targets),
     'Send "log it" to log it.',
   ].join("\n");
 }
@@ -167,11 +167,11 @@ export function formatSuggestions(input: {
       ? []
       : [
           estimated === shown.length
-            ? "These are estimates; no published figures were found."
-            : "~ marks an estimate; the others are published figures.",
+            ? "All figures are estimates."
+            : "~ means estimated.",
         ]),
     ...(suggestions.note ? [suggestions.note] : []),
-    "To log an option, send its number, for example 1.",
+    "Send an option's number to log it.",
   ].join("\n");
 }
 
@@ -221,8 +221,8 @@ export function formatRecipeReply(input: {
       ? []
       : [
           input.noAimReason === "daily_covers_target"
-            ? "Your daily items already cover your calorie target, so portions are not sized to a goal."
-            : "No targets set, so portions are not sized to a goal. /goal 1950 150 sets them.",
+            ? "Your daily meals already cover your calorie target, so portions aren't sized to it."
+            : "No targets set, so portions aren't sized to them. /goal 1950 150 sets them.",
         ]),
     ...(input.missedAim ? [MISSED_AIM] : []),
     "Reply with a change, or /save <name> to keep one portion.",
@@ -247,7 +247,7 @@ export function formatRecipeChangeReply(input: {
     input.summary || "Changed as asked.",
     ...(input.missedAim ? ["This puts a portion more than 10% off your aim."] : []),
     ...(input.alternatives.length > 0
-      ? [`You could use instead: ${input.alternatives.join(", ")}. Reply with one to add it.`]
+      ? [`Alternatives: ${input.alternatives.join(", ")}. Reply with one to add it.`]
       : []),
   ].join("\n");
 }
@@ -308,12 +308,12 @@ const savedMealLine = (meal: NumberedMeal) =>
  */
 export function formatSavedMeals(meals: NumberedMeal[]): string {
   if (meals.length === 0) {
-    return "No saved meals yet. Reply to an estimate with /save <name> to save one.";
+    return "No saved meals yet. /save breakfast saves your last meal.";
   }
   return [
     ...meals.map(savedMealLine),
     "",
-    "Send a number or a name to log it. /forget <number or name> removes one.",
+    "Send a number or name to log one. /forget 1 deletes number 1.",
   ].join("\n");
 }
 
@@ -335,7 +335,7 @@ export function formatForgotReply(name: string, remaining: NumberedMeal[]): stri
 type DailyMeal = Macros & { name: string };
 
 const dailyLine = (daily: DailyMeal[]) => {
-  if (daily.length === 0) return "Nothing is marked as daily.";
+  if (daily.length === 0) return "No daily meals.";
   const meals = daily.map(
     (meal) => `${meal.name} (${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein)`,
   );
@@ -346,7 +346,7 @@ const aimSentence = (aim: Macros) =>
   `Each main meal aims for ${kcal(aim.calories)} kcal and ${grams(aim.protein_g)} g protein.`;
 
 const DAILY_COVERS_TARGET =
-  "Your daily items already cover your calorie target, so there is no aim per meal.";
+  "Your daily meals already cover your calorie target, so there is no aim per meal.";
 
 /**
  * How the owner's day is built, for /plan.
@@ -366,7 +366,7 @@ export function formatPlan(mainMeals: number, daily: DailyMeal[], result: MealAi
     dailyLine(daily),
     aimLine,
     "",
-    "/plan 4 changes the number of meals. /daily protein marks a saved meal you have every day.",
+    "/plan 4 changes the number. /daily protein marks a saved meal you eat every day.",
   ].join("\n");
 }
 
@@ -380,7 +380,7 @@ export function formatDailyMeals(daily: DailyMeal[]): string {
   return [
     dailyLine(daily),
     "",
-    "/daily protein, or its number, marks or unmarks a saved meal you have every day.",
+    "/daily protein, or its number, marks or unmarks a saved meal you eat every day.",
   ].join("\n");
 }
 
@@ -394,7 +394,7 @@ export function formatDailyMeals(daily: DailyMeal[]): string {
  * @returns The message text.
  */
 export function formatDailyReply(name: string, daily: boolean, result: MealAim): string {
-  const change = `"${name}" ${daily ? "now counts" : "no longer counts"} as something you have every day.`;
+  const change = `"${name}" is ${daily ? "now" : "no longer"} a daily meal.`;
   if (result.aim) return `${change} ${aimSentence(result.aim)}`;
   return result.reason === "daily_covers_target" ? `${change} ${DAILY_COVERS_TARGET}` : change;
 }
@@ -424,6 +424,14 @@ export function formatWeek(days: { date: string; totals: Macros | null }[]): str
 
 const MEMORY_LABELS = { food: "Food", place: "Place", recipes: "Recipes", body: "Body" };
 
+// Shown for a note that is not set, since /help does not say what each one is for.
+const MEMORY_EXAMPLES: Record<MemorySection, string> = {
+  food: "my plates are 27 cm",
+  place: "Stockholm, Sweden",
+  recipes: "no pork, air fryer",
+  body: "178 cm, 74 kg, 31, male",
+};
+
 /** A part of what the owner can have the bot remember. */
 export type MemorySection = keyof typeof MEMORY_LABELS;
 
@@ -447,9 +455,13 @@ export function formatMemorySection(section: MemorySection, text: string | null)
 export function formatMemory(memory: Pick<MemoryRow, MemorySection> | null): string {
   const sections = Object.keys(MEMORY_LABELS) as MemorySection[];
   return [
-    ...sections.map((section) => formatMemorySection(section, memory?.[section] ?? null)),
+    ...sections.map((section) => {
+      const text = memory?.[section] || null;
+      const line = formatMemorySection(section, text);
+      return text ? line : `${line}, e.g. ${MEMORY_EXAMPLES[section]}`;
+    }),
     "",
-    'Change one with /memory food, /memory place, /memory recipes or /memory body, followed by the text. Add "clear" to remove it.',
+    "/memory food followed by text sets a note. /memory food clear removes it.",
   ].join("\n");
 }
 
@@ -464,14 +476,14 @@ export function formatWeightLogged(
   kg: number,
   previous: { kg: number; local_date: string } | null,
 ): string {
-  const logged = `Weight logged: ${grams(kg)} kg.`;
-  if (!previous) return logged;
+  const logged = `Weight logged: ${grams(kg)} kg`;
+  if (!previous) return `${logged}.`;
   const date = formatDateLabel(previous.local_date);
   // Rounded before comparing, so that floating-point dust does not count as a change.
   const change = Math.round((kg - previous.kg) * 10) / 10;
-  if (change === 0) return `${logged} The same as on ${date}.`;
+  if (change === 0) return `${logged}, the same as on ${date}.`;
   const direction = change > 0 ? "up" : "down";
-  return `${logged} That is ${grams(Math.abs(change))} kg ${direction} from ${grams(previous.kg)} kg on ${date}.`;
+  return `${logged}, ${direction} ${grams(Math.abs(change))} kg since ${date}.`;
 }
 
 const GOAL_WORDS = {
@@ -498,7 +510,7 @@ export function formatTargetSuggestion(suggestion: Suggestion): string {
     `Suggested for ${GOAL_WORDS[goal]}: ${kcal(calories)} kcal and ${whole(protein_g)} g protein a day.`,
     `Maintenance is about ${kcal(maintenance)} kcal, from ${grams(kg)} kg, ${grams(cm)} cm, age ${whole(age)}, ${ACTIVITY_WORDS[activity]}.`,
     // Typed back as a command, so without thousands separators.
-    `Send /goal ${calories} ${protein_g} to use them. This is a starting estimate from standard formulas, not medical advice.`,
+    `Send /goal ${calories} ${protein_g} to use them. This is an estimate, not medical advice.`,
   ].join("\n");
 }
 
@@ -511,47 +523,38 @@ export function formatTargetSuggestion(suggestion: Suggestion): string {
 export function helpText(): string {
   return [
     "<b>Log a meal</b>",
-    "Send a photo, or describe what you ate.",
-    "A caption with weights or ingredients makes it more accurate.",
-    "Name a restaurant or brand and I'll look up its published figures.",
+    "Send a photo or describe what you ate.",
+    "Adding weights makes it more accurate.",
+    "Name a restaurant or brand and I'll look it up.",
+    "Wrong? Send the correction as your next message.",
+    "/undo - remove the last meal",
+    "/undo 2 - remove meal 2 in /today",
     "",
     "<b>Before you eat</b>",
-    "/check mcspicy meal upsize - a meal's calories and protein, without logging it",
-    "/suggest mcdonalds - what to order there to fit your targets",
+    "/check mcspicy meal - see the numbers first",
+    "/suggest mcdonalds - what to order",
     "",
-    "<b>Fix a mistake</b>",
-    "Send the correction as your next message, or reply to the estimate.",
-    "/undo - remove the last meal, or /undo 2 for meal 2 in /today",
-    "",
-    "<b>See your day</b>",
-    "/today - today's meals and totals",
+    "<b>Progress</b>",
+    "/today - meals and totals",
     "/week - the last 7 days",
+    "/weight 74.2 - log your weight",
     "",
     "<b>Saved meals</b>",
-    "/save breakfast - save the last meal, or the one you reply to",
-    "/meals - list them with their numbers",
-    "Send a number or a name to log one again.",
-    "/forget breakfast - delete one, by name or number",
+    "/save breakfast - save the last meal",
+    "/meals - list them; send a number to log one",
+    "/forget breakfast - delete one",
     "",
     "<b>Recipes</b>",
-    "/recipe japanese curry 840g chicken breast - a recipe with portions sized to your targets",
-    "Reply to a recipe with a change, for example: make it 6 portions.",
-    "Reply /save japanese curry to keep one portion as a saved meal.",
+    "/recipe japanese curry - sized to your targets",
+    "Reply to a recipe to change it.",
     "",
     "<b>Settings</b>",
-    "/goal 1950 150 - set daily calorie and protein targets",
-    "/plan 3 - set how many main meals you eat a day",
-    "/daily protein - count a saved meal as something you have every day",
-    "/summary 2300 - set the time of the daily summary",
+    "/goal 1950 150 - set daily kcal and protein",
+    "/targets - get suggested targets",
+    "/plan 3 - set main meals a day",
+    "/daily protein - mark a saved meal as daily",
+    "/summary 2300 - set the daily summary time",
     "/summary - turn the summary off or on",
-    "",
-    "<b>What I remember</b>",
-    "/memory - show what you have told me",
-    "/memory food my plates are 27 cm - how you eat and cook, for estimates",
-    "/memory place Stockholm, Sweden - for restaurant lookups",
-    "/memory recipes no pork, air fryer - for recipes",
-    "/memory body 178 cm, 74 kg, 31, male - for /targets",
-    "/weight 74.2 - log your weight",
-    "/targets - suggested daily targets",
+    "/memory - what I know about you",
   ].join("\n");
 }

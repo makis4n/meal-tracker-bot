@@ -235,7 +235,7 @@ describe("formatEstimateReply", () => {
         "Confidence: low. Portion unclear.",
         "",
         "Today: 3,100 / 2,200 kcal · 120 / 150 g protein",
-        "Reply to this message to correct it.",
+        "Reply to correct it.",
       ].join("\n"),
     );
   });
@@ -496,27 +496,23 @@ describe("aimError", () => {
 });
 
 describe("helpText", () => {
-  it("has a Before you eat section with /check and /suggest", () => {
-    expect(helpText()).toContain(
-      "\n<b>Before you eat</b>\n/check mcspicy meal upsize - a meal's calories and protein, without logging it\n/suggest mcdonalds - what to order there to fit your targets\n",
-    );
+  it.each(
+    "undo check suggest today week weight save meals forget recipe goal targets plan daily summary memory".split(
+      " ",
+    ),
+  )("starts a line with /%s", (command) => {
+    expect(helpText()).toMatch(new RegExp(`^/${command}\\b`, "m"));
   });
 
-  it("says that naming a restaurant or brand looks up its figures", () => {
-    expect(helpText()).toContain(
-      "\nName a restaurant or brand and I'll look up its published figures.\n",
-    );
+  it("says that a restaurant or brand is looked up", () => {
+    expect(helpText()).toContain("\nName a restaurant or brand and I'll look it up.\n");
   });
 
-  it("says a recipe can be changed by replying, and uses no HTML characters but bold tags", () => {
-    expect(helpText()).toContain("\nReply to a recipe with a change, for example: make it 6 portions.\n");
-    expect(helpText().replace(/<\/?b>/g, "")).not.toMatch(/[<>&]/);
-  });
+  it("stays short enough to read at a glance", () => {
+    const lines = helpText().split("\n").filter(Boolean);
 
-  it("has a Recipes section that shows how to ask for one", () => {
-    expect(helpText()).toContain(
-      "\n<b>Recipes</b>\n/recipe japanese curry 840g chicken breast - ",
-    );
+    expect(lines.length).toBeLessThanOrEqual(30);
+    expect(lines.filter((line) => line.length > 50)).toEqual([]);
   });
 });
 
@@ -582,7 +578,7 @@ describe("formatRecipeChangeReply", () => {
       ...fields,
     });
   const OFFER =
-    "You could use instead: courgette (160 g), baby corn (150 g). Reply with one to add it.";
+    "Alternatives: courgette (160 g), baby corn (150 g). Reply with one to add it.";
 
   it("is the summary and the alternatives, with no title, numbers or hints", () => {
     expect(reply()).toBe(["Left out the pepper.", OFFER].join("\n"));
@@ -624,7 +620,7 @@ describe("formatCheckReply", () => {
         "• Patty, 150 g: 650 kcal, 45 g",
         "Confidence: low. Size is a guess.",
         "",
-        "Not logged. With it, today would be: 1,550 / 1,950 kcal · 85 / 150 g protein",
+        "Not logged. Today with it: 1,550 / 1,950 kcal · 85 / 150 g protein",
         'Send "log it" to log it.',
       ].join("\n"),
     );
@@ -649,7 +645,7 @@ describe("formatSuggestions", () => {
       budget,
     }).split("\n");
   const PUBLISHED = "1. Salad: 450 kcal, 38 g protein. Lean.";
-  const LAST = "To log an option, send its number, for example 1.";
+  const LAST = "Send an option's number to log it.";
 
   it("shows the budget in the heading, with a thousands separator", () => {
     expect(format({}, { calories: 1200, protein_g: 50 })[0]).toBe(
@@ -665,7 +661,7 @@ describe("formatSuggestions", () => {
     expect(format({ options: [option({ estimated: true })] }).slice(1)).toEqual([
       "1. Salad: ~450 kcal, ~38 g protein. Lean.",
       "",
-      "These are estimates; no published figures were found.",
+      "All figures are estimates.",
       LAST,
     ]);
   });
