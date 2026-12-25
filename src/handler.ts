@@ -62,8 +62,8 @@ const CORRECTION_FAILED = "Couldn't apply that correction. Reply again to retry.
 const NO_MEAL_TO_CORRECT =
   "That message isn't tied to a logged meal. To log something new, send it without replying.";
 const UNREADABLE_FILE = "I can't read that file. Send it as a photo instead.";
-const CHECK_USAGE = "Usage: /check burger and fries, or send a photo with /check as its caption.";
-const SUGGEST_USAGE = "Usage: /suggest bastard burgers";
+const CHECK_USAGE = "Usage: /check mcspicy meal upsize, or send a photo with /check as its caption.";
+const SUGGEST_USAGE = "Usage: /suggest mcdonalds";
 const SEARCH_OFF = "Web search is turned off, so menus can't be looked up.";
 const SUGGEST_FAILED = "Couldn't look that up. Try again, or check the name.";
 const NO_MENU = "I couldn't find a menu for that. Try the full name, or add the city.";
@@ -80,7 +80,7 @@ const UNDO_USAGE =
   "Usage: /undo removes the last meal. /undo 2 removes meal 2 in today's /today list.";
 const FORGET_USAGE = "Usage: /forget <number or name>";
 const RECIPE_USAGE =
-  'Usage: /recipe kimchi fried rice 840g chicken breast. Add "4 portions" or "600 kcal each" to choose the portion size.';
+  'Usage: /recipe japanese curry 840g chicken breast. Add "4 portions" or "600 kcal each" to choose the portion size.';
 const RECIPE_FAILED = "Couldn't make that recipe. Try again, or word it differently.";
 const NOT_A_RECIPE =
   "I couldn't turn that into a recipe. Name a dish, and optionally the ingredients you have.";

@@ -12,7 +12,7 @@ import {
   STRANGER,
 } from "./helpers";
 
-const USAGE = "Usage: /suggest bastard burgers";
+const USAGE = "Usage: /suggest mcdonalds";
 const SEARCH_OFF = "Web search is turned off, so menus can't be looked up.";
 const FAILED = "Couldn't look that up. Try again, or check the name.";
 const NO_MENU = "I couldn't find a menu for that. Try the full name, or add the city.";

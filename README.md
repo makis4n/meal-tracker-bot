@@ -89,12 +89,12 @@ npx wrangler secret put ALLOWED_USER_ID
 | --- | --- |
 | `/today` | Today's meals and totals |
 | `/week` | The last 7 days and their average |
-| `/check burger and fries` | A meal's calories and protein, without logging it. Also works as a photo caption |
-| `/suggest bastard burgers` | What to order at a restaurant to fit your targets. Needs web search |
+| `/check mcspicy meal upsize` | A meal's calories and protein, without logging it. Also works as a photo caption |
+| `/suggest mcdonalds` | What to order at a restaurant to fit your targets. Needs web search |
 | `/undo` | Remove the last logged meal |
 | `/undo 2` | Remove meal 2 in today's `/today` list. The reply shows the list again, since later meals move up |
 | `/save breakfast` | Save the last meal, or the one you reply to, under a name (up to 40 characters, not just a number). It gets the next number; saving the same name again keeps its number |
-| `/recipe kimchi fried rice 840g chicken breast` | A recipe with portions sized to your targets. Reply `/save <name>` to keep one portion |
+| `/recipe japanese curry 840g chicken breast` | A recipe with portions sized to your targets. Reply `/save <name>` to keep one portion |
 | `/meals` | List your saved meals with their numbers |
 | `/forget breakfast` or `/forget 2` | Delete a saved meal, by name or number. Later meals move down a number, and the reply lists the new numbering |
 | `/goal` | Show daily targets |

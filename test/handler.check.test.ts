@@ -13,7 +13,7 @@ import {
   STRANGER,
 } from "./helpers";
 
-const USAGE = "Usage: /check burger and fries, or send a photo with /check as its caption.";
+const USAGE = "Usage: /check mcspicy meal upsize, or send a photo with /check as its caption.";
 const NOT_FOUND = "I couldn't find a meal in that. Send a photo, or describe what you ate.";
 const FAILED = "Couldn't estimate that one. Try again, or add a caption with what it is.";
 const UNREADABLE = "I can't read that file. Send it as a photo instead.";

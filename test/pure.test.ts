@@ -425,7 +425,7 @@ describe("aimError", () => {
 describe("helpText", () => {
   it("has a Before you eat section with /check and /suggest", () => {
     expect(helpText()).toContain(
-      "\n<b>Before you eat</b>\n/check burger and fries - a meal's calories and protein, without logging it\n/suggest bastard burgers - what to order there to fit your targets\n",
+      "\n<b>Before you eat</b>\n/check mcspicy meal upsize - a meal's calories and protein, without logging it\n/suggest mcdonalds - what to order there to fit your targets\n",
     );
   });
 
@@ -442,7 +442,7 @@ describe("helpText", () => {
 
   it("has a Recipes section that shows how to ask for one", () => {
     expect(helpText()).toContain(
-      "\n<b>Recipes</b>\n/recipe kimchi fried rice 840g chicken breast - ",
+      "\n<b>Recipes</b>\n/recipe japanese curry 840g chicken breast - ",
     );
   });
 });

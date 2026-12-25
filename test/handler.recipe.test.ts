@@ -18,7 +18,7 @@ import {
 } from "./helpers";
 
 const USAGE =
-  'Usage: /recipe kimchi fried rice 840g chicken breast. Add "4 portions" or "600 kcal each" to choose the portion size.';
+  'Usage: /recipe japanese curry 840g chicken breast. Add "4 portions" or "600 kcal each" to choose the portion size.';
 const FAILED = "Couldn't make that recipe. Try again, or word it differently.";
 const NOT_A_RECIPE =
   "I couldn't turn that into a recipe. Name a dish, and optionally the ingredients you have.";
