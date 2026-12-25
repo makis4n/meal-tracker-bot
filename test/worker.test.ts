@@ -2,7 +2,9 @@ import { createExecutionContext, createScheduledController } from "cloudflare:te
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import {
+  addMember,
   claimUpdate,
+  countJoinAttempt,
   insertAside,
   insertMeal,
   setSummaryEnabled,
@@ -100,6 +102,30 @@ describe("webhook", () => {
     expect(await rowCounts()).toEqual(NOTHING_STORED);
   });
 
+  it("lets a stranger in with the ACCESS_PASSWORD secret", async () => {
+    const calls = stubSend();
+    const request = new Request<unknown, IncomingRequestCfProperties>(
+      "https://bot.test/telegram/webhook",
+      {
+        method: "POST",
+        headers: { "X-Telegram-Bot-Api-Secret-Token": SECRET },
+        body: update(STRANGER, "open sesame"),
+      },
+    );
+
+    await worker.fetch(
+      request,
+      { ...env, ACCESS_PASSWORD: "open sesame" },
+      createExecutionContext(),
+    );
+
+    expect(await rows("SELECT user_id FROM members")).toEqual([{ user_id: STRANGER }]);
+    expect(calls.map((call) => (call.body as { chat_id: number }).chat_id)).toEqual([
+      STRANGER,
+      OWNER,
+    ]);
+  });
+
   it("handles a command from the configured owner", async () => {
     const calls = stubSend();
 
@@ -125,9 +151,9 @@ describe("scheduled", () => {
     await worker.scheduled(controller, { ...env, ...overrides });
   }
 
-  const logMeal = (local_date: string) =>
+  const logMeal = (local_date: string, chat_id = OWNER) =>
     insertMeal(env.DB, {
-      chat_id: OWNER,
+      chat_id,
       local_date,
       logged_at: at(`${local_date}T11:00:00Z`),
       source: "text",
@@ -172,6 +198,60 @@ describe("scheduled", () => {
       expect(calls).toEqual([]);
     },
   );
+
+  const recipients = (calls: { body: unknown }[]) =>
+    calls.map((call) => (call.body as { chat_id: number }).chat_id);
+
+  it("sends each user their own summary at their own time", async () => {
+    await addMember(env.DB, 777, "Anna", 0);
+    await logMeal("2026-12-21");
+    await logMeal("2026-12-21", 777);
+    await setSummaryTime(env.DB, 777, 20 * 60, null);
+    const calls = stubSend();
+
+    await run("2026-12-21T19:00:00Z");
+    expect(recipients(calls)).toEqual([777]);
+    await run("2026-12-21T20:00:00Z");
+    expect(recipients(calls)).toEqual([777, OWNER]);
+  });
+
+  it("sends nothing to someone who is not a user any more", async () => {
+    await logMeal("2026-12-21", 777);
+    const calls = stubSend();
+
+    await run("2026-12-21T20:00:00Z");
+
+    expect(calls).toEqual([]);
+  });
+
+  it("still sends the others theirs when one user cannot be reached", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await addMember(env.DB, 777, "Anna", 0);
+    await logMeal("2026-12-21");
+    await logMeal("2026-12-21", 777);
+    let first = true;
+    const calls = stubFetch(() => {
+      const ok = !first;
+      first = false;
+      return ok
+        ? Response.json({ ok: true, result: { message_id: 1 } })
+        : Response.json({ ok: false, error_code: 403, description: "blocked by the user" });
+    });
+
+    await run("2026-12-21T20:00:00Z");
+
+    expect(recipients(calls)).toEqual([OWNER, 777]);
+  });
+
+  it("prunes old password tries on the hour", async () => {
+    const now = at("2026-12-21T12:00:00Z");
+    await countJoinAttempt(env.DB, 1, now - 8 * 24 * 60 * 60, 3600);
+    await countJoinAttempt(env.DB, 2, now - 60, 3600);
+
+    await run("2026-12-21T12:00:00Z");
+
+    expect(await rows("SELECT user_id FROM join_attempts")).toEqual([{ user_id: 2 }]);
+  });
 
   it("sends at the time the owner chose, not at the default", async () => {
     await logMeal("2026-12-21");

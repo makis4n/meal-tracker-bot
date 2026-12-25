@@ -6,5 +6,6 @@ declare namespace Cloudflare {
     TELEGRAM_WEBHOOK_SECRET: string;
     ANTHROPIC_API_KEY: string;
     ALLOWED_USER_ID: string;
+    ACCESS_PASSWORD?: string;
   }
 }

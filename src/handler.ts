@@ -1,3 +1,4 @@
+import { handleGuest, handleOwnerCommand, isOwner, OWNER_HELP } from "./access";
 import { readAside, type CheckPayload, type SuggestPayload } from "./aside";
 import { readStoredBody, type Body } from "./body";
 import {
@@ -66,6 +67,8 @@ export interface Deps {
   estimator: Estimator;
   config: {
     allowedUserId: number;
+    /** What others send to be let in. Empty lets nobody in. */
+    accessPassword: string;
     timeZone: string;
     /** Summary time, in minutes after local midnight, for a chat that has not chosen one. */
     defaultSummaryMinutes: number;
@@ -171,7 +174,11 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
     return;
   }
 
-  if (message.from?.id !== deps.config.allowedUserId || message.chat.type !== "private") return;
+  if (!message.from || message.chat.type !== "private") return;
+  if (!isOwner(message, deps) && !(await store.isMember(deps.db, message.from.id))) {
+    await handleGuest(message, update.update_id, deps);
+    return;
+  }
   if (!(await store.claimUpdate(deps.db, update.update_id, Math.floor(Date.now() / 1000)))) return;
 
   // Everything below asks the model through an estimator that carries the owner's notes.
@@ -471,10 +478,15 @@ async function handleCommand(
   const today = localDate(message.date, config.timeZone);
   const send = (text: string) => telegram.sendMessage(chatId, text);
 
+  const fromOwner = isOwner(message, deps);
+  if (fromOwner && (await handleOwnerCommand(command, message, deps))) return;
+
   switch (command?.name) {
     case "start":
     case "help":
-      await telegram.sendMessage(chatId, helpText(), { html: true });
+      await telegram.sendMessage(chatId, helpText() + (fromOwner ? OWNER_HELP : ""), {
+        html: true,
+      });
       return;
     case "today":
       await send(

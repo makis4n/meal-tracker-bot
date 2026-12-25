@@ -257,7 +257,12 @@ export function createBot(now?: () => number) {
     db: env.DB,
     telegram,
     estimator,
-    config: { allowedUserId: OWNER, timeZone: "Europe/Stockholm", defaultSummaryMinutes: 21 * 60 },
+    config: {
+      allowedUserId: OWNER,
+      accessPassword: "",
+      timeZone: "Europe/Stockholm",
+      defaultSummaryMinutes: 21 * 60,
+    },
     now,
   };
   let nextId = 1;
@@ -315,6 +320,8 @@ export async function rowCounts() {
     "asides",
     "memory",
     "weights",
+    "members",
+    "join_attempts",
   ];
   for (const table of tables) {
     const [row] = await rows<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`);
@@ -334,4 +341,6 @@ export const NOTHING_STORED = {
   asides: 0,
   memory: 0,
   weights: 0,
+  members: 0,
+  join_attempts: 0,
 };

@@ -7,7 +7,7 @@ export interface TelegramPhotoSize {
 
 export interface TelegramMessage {
   message_id: number;
-  from?: { id: number };
+  from?: { id: number; first_name?: string; username?: string };
   chat: { id: number; type: string };
   /** Unix seconds. */
   date: number;

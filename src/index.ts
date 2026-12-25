@@ -1,9 +1,11 @@
 import {
   getChatSettings,
   getTargets,
+  listMembers,
   markSummaryHandled,
   mealsForDate,
   pruneAsides,
+  pruneJoinAttempts,
   pruneProcessedUpdates,
   totalsForDate,
 } from "./db";
@@ -11,6 +13,7 @@ import type { AppEnv } from "./env";
 import { createEstimator } from "./estimate";
 import { formatDaySummary } from "./format";
 import { handleUpdate, type Deps } from "./handler";
+import { secretsMatch } from "./secret";
 import { createTelegramApi, type TelegramUpdate } from "./telegram";
 import { localDate, localMinutes } from "./time";
 
@@ -35,11 +38,7 @@ function ownerId(env: AppEnv): number | null {
 async function hasValidSecret(request: Request, secret: string): Promise<boolean> {
   const header = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
   if (!header || !secret) return false;
-  // Hashing first gives timingSafeEqual the equal lengths it requires.
-  const hash = (value: string) =>
-    crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  const [given, expected] = await Promise.all([hash(header), hash(secret)]);
-  return crypto.subtle.timingSafeEqual(given, expected);
+  return secretsMatch(header, secret);
 }
 
 async function handleWebhook(
@@ -60,7 +59,7 @@ async function handleWebhook(
 
   const allowedUserId = ownerId(env);
   if (allowedUserId === null) {
-    console.warn("ALLOWED_USER_ID is not set to a positive integer; only /id will work");
+    console.warn("ALLOWED_USER_ID is not set to a positive integer; the owner has no access");
   }
   const deps: Deps = {
     db: env.DB,
@@ -76,6 +75,7 @@ async function handleWebhook(
     // 0 matches no Telegram user.
     config: {
       allowedUserId: allowedUserId ?? 0,
+      accessPassword: env.ACCESS_PASSWORD ?? "",
       timeZone: env.TIMEZONE,
       defaultSummaryMinutes: defaultSummaryMinutes(env),
     },
@@ -91,10 +91,21 @@ async function handleWebhook(
   return new Response("ok");
 }
 
-async function sendDailySummary(env: AppEnv, now: Date): Promise<void> {
-  const chatId = ownerId(env); // a private chat id equals the user id
-  if (chatId === null) return;
+/** Send everyone who uses the bot the summary that is due. One failure does not stop the rest. */
+async function sendDailySummaries(env: AppEnv, now: Date): Promise<void> {
+  const owner = ownerId(env);
+  const members = (await listMembers(env.DB)).map((member) => member.user_id);
+  // A set, in case the owner once joined with the password.
+  for (const userId of new Set(owner === null ? members : [owner, ...members])) {
+    try {
+      await sendDailySummary(env, userId, now); // a private chat id equals the user id
+    } catch (error) {
+      console.error("Sending a daily summary failed", error);
+    }
+  }
+}
 
+async function sendDailySummary(env: AppEnv, chatId: number, now: Date): Promise<void> {
   const settings = await getChatSettings(env.DB, chatId);
   if (settings?.summary_enabled === 0) return;
   const today = localDate(Math.floor(now.getTime() / 1000), env.TIMEZONE);
@@ -135,7 +146,8 @@ export default {
       const olderThan = Math.floor(now.getTime() / 1000) - RETENTION_SECONDS;
       await pruneProcessedUpdates(env.DB, olderThan);
       await pruneAsides(env.DB, olderThan);
+      await pruneJoinAttempts(env.DB, olderThan);
     }
-    await sendDailySummary(env, now);
+    await sendDailySummaries(env, now);
   },
 } satisfies ExportedHandler<AppEnv>;

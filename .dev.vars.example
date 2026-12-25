@@ -3,3 +3,5 @@ TELEGRAM_BOT_TOKEN=
 TELEGRAM_WEBHOOK_SECRET=
 ANTHROPIC_API_KEY=
 ALLOWED_USER_ID=
+# Optional: what friends send the bot to be let in.
+ACCESS_PASSWORD=

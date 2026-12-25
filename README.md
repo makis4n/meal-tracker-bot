@@ -1,6 +1,6 @@
 # meal-tracker-bot
 
-A personal Telegram bot on a Cloudflare Worker for tracking calories and protein. Send a meal photo or a description; Claude estimates it, the estimate is stored in D1, and the bot replies with the day's running total. A daily summary is sent at a time you choose. Only one Telegram user (you) can use it, and photos are never stored.
+A personal Telegram bot on a Cloudflare Worker for tracking calories and protein. Send a meal photo or a description; Claude estimates it, the estimate is stored in D1, and the bot replies with the day's running total. A daily summary is sent at a time you choose. Only you can use it, plus any friends you give a password to, and photos are never stored.
 
 ## Setup
 
@@ -74,6 +74,28 @@ curl "https://api.telegram.org/bot<bot-token>/setWebhook" \
 npx wrangler secret put ALLOWED_USER_ID
 ```
 
+## Letting friends in
+
+1. Choose a password that is hard to guess, because everyone who joins uses your Claude API key. This prints one:
+
+```sh
+openssl rand -hex 8
+```
+
+2. Set it. It takes effect at once, without a deploy.
+
+```sh
+npx wrangler secret put ACCESS_PASSWORD
+```
+
+3. Give your friends the bot's Telegram name and the password. They press Start and send the password as a message, once.
+
+You get a message when someone joins. Everyone has their own meals, targets, notes, recipes and daily summary, and nobody sees anyone else's in the bot. As the owner of the database you could read all of it. `TIMEZONE` applies to everyone.
+
+Case and spaces around the password do not matter. After five wrong tries a person has to wait an hour. `/users` lists who is in and `/remove 2` removes number 2; what they logged is kept. Changing the password does not affect people who are already in, but keeps a removed person from rejoining. To let nobody new in, delete it with `npx wrangler secret delete ACCESS_PASSWORD`. Without a password the bot does not answer strangers, except to `/id`.
+
+There is no limit on how much a friend can use. Set a monthly spend limit in the Claude Console if you want a ceiling.
+
 ## Usage
 
 - Send a photo of a meal. A caption improves the estimate: weights, ingredients, brand, cooking method, or "I ate half" all override what the photo suggests. A nutrition label in the photo is read directly.
@@ -111,6 +133,8 @@ npx wrangler secret put ALLOWED_USER_ID
 | `/weight 74.2` | Log today's weight in kg (20-400). A second entry on the same day replaces the first |
 | `/weight` | Show your latest weight |
 | `/targets` | Suggest daily calorie and protein targets. They are only used if you send the `/goal` it shows. If details are missing, `/targets` and `/memory body` ask for them, and your next plain message within ten minutes is taken as the answer and added to the body note. |
+| `/users` | Owner only: list the friends who can use the bot |
+| `/remove 2` | Owner only: remove number 2 in `/users` |
 | `/id` | Show your Telegram user id |
 | `/help` | List the commands |
 

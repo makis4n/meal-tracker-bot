@@ -19,6 +19,14 @@ export interface MealRow {
 
 export type NewMeal = Omit<MealRow, "id">;
 
+/** Someone besides the owner who may use the bot. */
+export interface MemberRow {
+  user_id: number;
+  name: string;
+  /** Unix seconds. */
+  joined_at: number;
+}
+
 export type MealUpdate = Pick<
   MealRow,
   "description" | "calories" | "protein_g" | "confidence" | "note" | "items_json" | "source_url"
@@ -1038,4 +1046,100 @@ export async function weightsSince(
     .bind(chatId, fromDate)
     .all<WeightRow>();
   return results;
+}
+
+/**
+ * Whether someone has joined with the password.
+ *
+ * @param db Database.
+ * @param userId Telegram user id.
+ * @returns True if they are a member. The owner is not one.
+ */
+export async function isMember(db: D1Database, userId: number): Promise<boolean> {
+  const row = await db.prepare("SELECT 1 FROM members WHERE user_id = ?").bind(userId).first();
+  return row !== null;
+}
+
+/**
+ * Let someone use the bot, and forget their password tries.
+ *
+ * @param db Database.
+ * @param userId Telegram user id.
+ * @param name Name to show the owner.
+ * @param joinedAt Unix seconds.
+ */
+export async function addMember(
+  db: D1Database,
+  userId: number,
+  name: string,
+  joinedAt: number,
+): Promise<void> {
+  await db.batch([
+    db
+      .prepare("INSERT OR IGNORE INTO members (user_id, name, joined_at) VALUES (?, ?, ?)")
+      .bind(userId, name, joinedAt),
+    db.prepare("DELETE FROM join_attempts WHERE user_id = ?").bind(userId),
+  ]);
+}
+
+/**
+ * List everyone who has joined.
+ *
+ * @param db Database.
+ * @returns The members, in the order they joined.
+ */
+export async function listMembers(db: D1Database): Promise<MemberRow[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM members ORDER BY joined_at, user_id")
+    .all<MemberRow>();
+  return results;
+}
+
+/**
+ * Stop someone from using the bot. What they logged is kept.
+ *
+ * @param db Database.
+ * @param userId Telegram user id.
+ */
+export async function removeMember(db: D1Database, userId: number): Promise<void> {
+  await db.prepare("DELETE FROM members WHERE user_id = ?").bind(userId).run();
+}
+
+/**
+ * Count one password try.
+ *
+ * @param db Database.
+ * @param userId Telegram user id.
+ * @param now Unix seconds.
+ * @param windowSeconds How long after the first try the count starts again.
+ * @returns The number of tries in the current window, this one included.
+ */
+export async function countJoinAttempt(
+  db: D1Database,
+  userId: number,
+  now: number,
+  windowSeconds: number,
+): Promise<number> {
+  const row = await db
+    .prepare(
+      `INSERT INTO join_attempts (user_id, tries, window_start) VALUES (?1, 1, ?2)
+       ON CONFLICT (user_id) DO UPDATE SET
+         tries = CASE WHEN window_start <= ?2 - ?3 THEN 1 ELSE tries + 1 END,
+         window_start = CASE WHEN window_start <= ?2 - ?3 THEN ?2 ELSE window_start END
+       RETURNING tries`,
+    )
+    .bind(userId, now, windowSeconds)
+    .first<{ tries: number }>();
+  if (!row) throw new Error("Counting a password try returned no row");
+  return row.tries;
+}
+
+/**
+ * Delete old password tries.
+ *
+ * @param db Database.
+ * @param olderThanUnix Windows that started before this time are removed.
+ */
+export async function pruneJoinAttempts(db: D1Database, olderThanUnix: number): Promise<void> {
+  await db.prepare("DELETE FROM join_attempts WHERE window_start < ?").bind(olderThanUnix).run();
 }
