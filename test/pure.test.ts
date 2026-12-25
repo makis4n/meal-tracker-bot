@@ -649,7 +649,7 @@ describe("formatSuggestions", () => {
       budget,
     }).split("\n");
   const PUBLISHED = "1. Salad: 450 kcal, 38 g protein. Lean.";
-  const LAST = "Reply with a number to log that one.";
+  const LAST = "To log an option, reply with its number, for example 1.";
 
   it("shows the budget in the heading, with a thousands separator", () => {
     expect(format({}, { calories: 1200, protein_g: 50 })[0]).toBe(

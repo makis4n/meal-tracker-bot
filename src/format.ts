@@ -170,7 +170,7 @@ export function formatSuggestions(input: {
             : "~ marks an estimate; the others are published figures.",
         ]),
     ...(suggestions.note ? [suggestions.note] : []),
-    "Reply with a number to log that one.",
+    "To log an option, reply with its number, for example 1.",
   ].join("\n");
 }
 
