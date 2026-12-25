@@ -17,15 +17,6 @@ const NO_USERS = "Nobody else uses the bot.";
 const GREETINGS = ["start", "help"];
 const REMOVE_USAGE = "Usage: /remove 2 removes number 2 in /users.";
 
-/** The part of the help that only the owner sees, as Telegram HTML like the rest of it. */
-export const OWNER_HELP = [
-  "",
-  "",
-  "<b>Friends</b>",
-  "/users - who else can use the bot",
-  "/remove 2 - remove number 2 in /users",
-].join("\n");
-
 /** Whether a message is from the owner, who needs no password. */
 export function isOwner(message: TelegramMessage, deps: Deps): boolean {
   return message.from?.id === deps.config.allowedUserId;

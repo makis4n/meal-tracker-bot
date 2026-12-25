@@ -1,4 +1,4 @@
-import { handleGuest, handleOwnerCommand, isOwner, OWNER_HELP, welcomeAgain } from "./access";
+import { handleGuest, handleOwnerCommand, isOwner, welcomeAgain } from "./access";
 import { readAside, type CheckPayload, type SuggestPayload } from "./aside";
 import { readStoredBody, type Body } from "./body";
 import {
@@ -479,15 +479,12 @@ async function handleCommand(
   const today = localDate(message.date, config.timeZone);
   const send = (text: string) => telegram.sendMessage(chatId, text);
 
-  const fromOwner = isOwner(message, deps);
-  if (fromOwner && (await handleOwnerCommand(command, message, deps))) return;
+  if (isOwner(message, deps) && (await handleOwnerCommand(command, message, deps))) return;
 
   switch (command?.name) {
     case "start":
     case "help":
-      await telegram.sendMessage(chatId, helpText() + (fromOwner ? OWNER_HELP : ""), {
-        html: true,
-      });
+      await telegram.sendMessage(chatId, helpText(), { html: true });
       return;
     case "today":
       await send(

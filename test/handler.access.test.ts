@@ -259,15 +259,15 @@ describe("a friend who is in", () => {
 });
 
 describe("the owner's commands", () => {
-  it("lists them in the owner's help only", async () => {
+  it("are left out of the help, which is the same for everyone", async () => {
     const { send, sentTo } = createOpenBot();
     await addMember(env.DB, FRIEND, "Anna", 0);
 
     await send({ text: "/help" });
     await send({ ...friend, text: "/help" });
 
-    expect(sentTo(OWNER)[0]).toContain("\n\n<b>Friends</b>\n/users - ");
-    expect(sentTo(FRIEND)[0]).not.toContain("Friends");
+    expect(sentTo(OWNER)[0]).not.toMatch(/Friends|\/users|\/remove/);
+    expect(sentTo(FRIEND)).toEqual(sentTo(OWNER));
   });
 
   it.each([
