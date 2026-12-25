@@ -82,6 +82,8 @@ export interface ChatSettings {
   last_summary_date: string | null;
   /** Main meals eaten in a day, or null for the default. */
   main_meals: number | null;
+  /** Unix seconds of the last /check or /suggest, or null. */
+  last_aside_at: number | null;
 }
 
 /**
@@ -161,6 +163,7 @@ export async function insertMeal(db: D1Database, meal: NewMeal): Promise<number>
       meal.source_url,
     )
     .run();
+  await clearAside(db, meal.chat_id);
   return result.meta.last_row_id;
 }
 
@@ -561,11 +564,44 @@ export async function setTargets(
 export async function getChatSettings(db: D1Database, chatId: number): Promise<ChatSettings | null> {
   return db
     .prepare(
-      `SELECT summary_minutes, summary_enabled, last_summary_date, main_meals FROM chat_settings
-       WHERE chat_id = ?`,
+      `SELECT summary_minutes, summary_enabled, last_summary_date, main_meals, last_aside_at
+       FROM chat_settings WHERE chat_id = ?`,
     )
     .bind(chatId)
     .first<ChatSettings>();
+}
+
+/**
+ * Record that the chat has just used /check or /suggest, which log nothing themselves.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param at Unix seconds of the command's message.
+ */
+export async function markAside(db: D1Database, chatId: number, at: number): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO chat_settings (chat_id, last_aside_at) VALUES (?, ?)
+       ON CONFLICT (chat_id) DO UPDATE SET last_aside_at = excluded.last_aside_at`,
+    )
+    .bind(chatId, at)
+    .run();
+}
+
+/**
+ * Forget the last /check or /suggest. Called when a meal or a recipe is stored: from then on
+ * the next message is about that, by the usual rules.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ */
+export async function clearAside(db: D1Database, chatId: number): Promise<void> {
+  await db
+    .prepare(
+      "UPDATE chat_settings SET last_aside_at = NULL WHERE chat_id = ? AND last_aside_at IS NOT NULL",
+    )
+    .bind(chatId)
+    .run();
 }
 
 /**
@@ -679,6 +715,7 @@ export async function insertRecipe(db: D1Database, recipe: NewRecipe): Promise<v
       recipe.recipe_json,
     )
     .run();
+  await clearAside(db, recipe.chat_id);
 }
 
 /**

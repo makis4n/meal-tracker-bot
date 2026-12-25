@@ -3,6 +3,7 @@ import type { MealRow, SavedMealRow } from "../src/db";
 import type { Estimator, FollowUp, MealEstimate } from "../src/estimate";
 import { handleUpdate, type Deps } from "../src/handler";
 import type { Recipe, RecipeChange } from "../src/recipe";
+import type { Suggestions } from "../src/suggest";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "../src/telegram";
 
 export const OWNER = 4242;
@@ -73,6 +74,8 @@ export class FakeEstimator implements Estimator {
   private recipeChanges: (RecipeChange | Error)[] = [];
   recipeAdjustments: Parameters<Estimator["adjustRecipe"]>[0][] = [];
   private adjustments: (Recipe | Error)[] = [];
+  suggestions: Parameters<Estimator["suggest"]>[0][] = [];
+  private menus: (Suggestions | Error)[] = [];
 
   willReturn(...results: (MealEstimate | Error)[]) {
     this.script.push(...results);
@@ -151,6 +154,19 @@ export class FakeEstimator implements Estimator {
   async adjustRecipe(input: Parameters<Estimator["adjustRecipe"]>[0]) {
     this.recipeAdjustments.push(input);
     const result = this.adjustments.shift() ?? input.recipe;
+    if (result instanceof Error) throw result;
+    return result;
+  }
+
+  /** Script the answers to /suggest. */
+  willSuggest(...results: (Suggestions | Error)[]) {
+    this.menus.push(...results);
+  }
+
+  async suggest(input: Parameters<Estimator["suggest"]>[0]) {
+    this.suggestions.push(input);
+    const result = this.menus.shift();
+    if (!result) throw new Error("FakeEstimator has no scripted suggestions left");
     if (result instanceof Error) throw result;
     return result;
   }

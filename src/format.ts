@@ -1,6 +1,7 @@
 import type { Targets } from "./db";
 import type { MealEstimate } from "./estimate";
 import type { MealAim } from "./recipe";
+import type { Suggestions } from "./suggest";
 
 interface Macros {
   calories: number;
@@ -12,6 +13,8 @@ interface NamedMeal extends Macros {
 }
 
 const MAX_ITEM_LINES = 12;
+// The prompt asks for no more, but the schema cannot enforce it.
+const MAX_SUGGESTIONS = 4;
 
 const kcal = (value: number) => Math.round(value).toLocaleString("en-US");
 const grams = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
@@ -55,6 +58,24 @@ export function formatTotalsLine(label: string, totals: Macros, targets: Targets
   return `${label}: ${kcal(totals.calories)}${calorieTarget} kcal · ${grams(totals.protein_g)}${proteinTarget} g protein`;
 }
 
+type EstimatedMeal = Macros & Pick<MealEstimate, "description" | "items" | "confidence" | "note">;
+
+/** A meal's total, its items and the confidence in them. */
+function mealLines(meal: EstimatedMeal): string[] {
+  const shown =
+    meal.items.length > MAX_ITEM_LINES ? meal.items.slice(0, MAX_ITEM_LINES - 1) : meal.items;
+  const hidden = meal.items.length - shown.length;
+  return [
+    `${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`,
+    ...shown.map(
+      (item) =>
+        `• ${item.name}, ${grams(item.grams)} g: ${kcal(item.calories)} kcal, ${grams(item.protein_g)} g`,
+    ),
+    ...(hidden > 0 ? [`…and ${hidden} more`] : []),
+    [`Confidence: ${meal.confidence}.`, meal.note].filter(Boolean).join(" "),
+  ];
+}
+
 /**
  * Reply for a logged or corrected meal.
  *
@@ -66,29 +87,78 @@ export function formatTotalsLine(label: string, totals: Macros, targets: Targets
  * @returns The message text.
  */
 export function formatEstimateReply(input: {
-  meal: Macros & Pick<MealEstimate, "description" | "items" | "confidence" | "note">;
+  meal: EstimatedMeal;
   dayLabel: string;
   totals: Macros;
   targets: Targets | null;
   /** True when an existing meal was changed, so the owner can see nothing was added. */
   updated?: boolean;
 }): string {
-  const { meal } = input;
-  const shown =
-    meal.items.length > MAX_ITEM_LINES ? meal.items.slice(0, MAX_ITEM_LINES - 1) : meal.items;
-  const hidden = meal.items.length - shown.length;
   return [
     ...(input.updated ? ["Updated the meal you logged earlier."] : []),
-    `${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`,
-    ...shown.map(
-      (item) =>
-        `• ${item.name}, ${grams(item.grams)} g: ${kcal(item.calories)} kcal, ${grams(item.protein_g)} g`,
-    ),
-    ...(hidden > 0 ? [`…and ${hidden} more`] : []),
-    [`Confidence: ${meal.confidence}.`, meal.note].filter(Boolean).join(" "),
+    ...mealLines(input.meal),
     "",
     formatTotalsLine(input.dayLabel, input.totals, input.targets),
     "Reply to this message to correct it.",
+  ].join("\n");
+}
+
+/**
+ * Reply for /check: a meal's numbers, and what the day would come to with it.
+ *
+ * @param input.meal The estimate with its summed totals.
+ * @param input.totals Today's totals with this meal added.
+ * @param input.targets Daily targets, or null.
+ * @returns The message text.
+ */
+export function formatCheckReply(input: {
+  meal: EstimatedMeal;
+  totals: Macros;
+  targets: Targets | null;
+}): string {
+  return [
+    ...mealLines(input.meal),
+    "",
+    formatTotalsLine("Not logged. With it, today would be", input.totals, input.targets),
+  ].join("\n");
+}
+
+/**
+ * Reply for /suggest: up to four things to order.
+ *
+ * @param input.suggestions A found menu with at least one option.
+ * @param input.budget What the meal was to come to, or null if there was no budget.
+ * @returns The message text. A "~" marks estimated figures.
+ */
+export function formatSuggestions(input: {
+  suggestions: Suggestions;
+  budget: Macros | null;
+}): string {
+  const { suggestions, budget } = input;
+  const shown = suggestions.options.slice(0, MAX_SUGGESTIONS);
+  const estimated = shown.filter((option) => option.estimated).length;
+  const lines = shown.map((option, i) => {
+    const mark = option.estimated ? "~" : "";
+    const reason = option.reason.trim();
+    const sentence = reason && !/[.!?]$/.test(reason) ? `${reason}.` : reason;
+    const figures = `${mark}${kcal(option.calories)} kcal, ${mark}${whole(option.protein_g)} g protein.`;
+    return [`${i + 1}. ${option.name}: ${figures}`, sentence].filter(Boolean).join(" ");
+  });
+  return [
+    budget
+      ? `${suggestions.restaurant}, for about ${kcal(budget.calories)} kcal and ${whole(budget.protein_g)} g protein:`
+      : `${suggestions.restaurant}, most protein for the calories:`,
+    ...lines,
+    "",
+    ...(estimated === 0
+      ? []
+      : [
+          estimated === shown.length
+            ? "These are estimates; no published figures were found."
+            : "~ marks an estimate; the others are published figures.",
+        ]),
+    ...(suggestions.note ? [suggestions.note] : []),
+    "Send what you order to log it.",
   ].join("\n");
 }
 
@@ -351,6 +421,10 @@ export function helpText(): string {
     "Send a photo, or describe what you ate.",
     "A caption with weights or ingredients makes it more accurate.",
     "Name a restaurant or brand and I'll look up its published figures.",
+    "",
+    "<b>Before you eat</b>",
+    "/check burger and fries - a meal's calories and protein, without logging it",
+    "/suggest bastard burgers - what to order there to fit your targets",
     "",
     "<b>Fix a mistake</b>",
     "Send the correction as your next message, or reply to the estimate.",

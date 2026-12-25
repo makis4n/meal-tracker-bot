@@ -12,6 +12,7 @@ import {
   AfterRecipeSchema,
   type AfterRecipeKind,
 } from "./recipe";
+import { SUGGEST_SYSTEM_PROMPT, SuggestionsSchema, type Suggestions } from "./suggest";
 
 // No totals on purpose: the code sums the items rather than trusting model arithmetic.
 export const MealEstimateSchema = z.object({
@@ -114,6 +115,11 @@ export interface Estimator {
     change: string;
     aim: PortionAim | null;
   }): Promise<RecipeChange>;
+  /**
+   * Search the web for a restaurant's menu and suggest what to order, within `budget` if there
+   * is one. Throws EstimateError "search_off", without a model call, if web search is off.
+   */
+  suggest(input: { restaurant: string; budget: PortionAim | null }): Promise<Suggestions>;
 }
 
 /** A failed estimate. `reason` is a short machine-readable code meant for logs. */
@@ -142,6 +148,9 @@ When you use published figures, scale them to the amount eaten, and put the web 
 
 Your final answer is only the JSON.`;
 
+const MAX_MEAL_SEARCHES = 2;
+// Finding a menu and its nutrition figures takes more looking than one named product.
+const MAX_SUGGEST_SEARCHES = 3;
 const MAX_SEARCH_CONTINUATIONS = 3;
 // One deadline for a search request and all its continuations, while the webhook waits.
 const SEARCH_TIMEOUT_MS = 50_000;
@@ -196,7 +205,8 @@ function toEstimateError(error: unknown): unknown {
  * @param opts.apiKey Anthropic API key.
  * @param opts.model Model id.
  * @param opts.effort Effort level; anything unrecognised falls back to "medium".
- * @param opts.webSearch Whether meal estimates from the user's words may search the web.
+ * @param opts.webSearch Whether meal estimates from the user's words may search the web, and
+ *   whether menu suggestions, which need it, are available at all.
  * @param opts.timeZone IANA timezone, given to the search as the user's location.
  * @returns The estimator. Its methods throw EstimateError when the API call
  *   fails or yields no usable output.
@@ -210,14 +220,14 @@ export function createEstimator(opts: {
 }): Estimator {
   const client = new Anthropic({ apiKey: opts.apiKey, maxRetries: 0, timeout: 35_000 });
   const effort = EFFORTS.find((e) => e === opts.effort) ?? "medium";
-  const webSearchTool: Anthropic.Beta.BetaWebSearchTool20260318 = {
+  const webSearchTool = (maxUses: number): Anthropic.Beta.BetaWebSearchTool20260318 => ({
     type: "web_search_20260318",
     name: "web_search",
-    max_uses: 2,
+    max_uses: maxUses,
     // Called directly, so that no code execution blocks come with the answer.
     allowed_callers: ["direct"],
     user_location: { type: "approximate", timezone: opts.timeZone },
-  };
+  });
 
   async function request<Schema extends z.ZodType>(
     schema: Schema,
@@ -257,6 +267,7 @@ export function createEstimator(opts: {
     schema: Schema,
     content: Anthropic.Beta.BetaContentBlockParam[],
     system: string,
+    maxSearches: number,
     // Sites a source may name: filled here with the pages the searches return.
     sites: Set<string>,
   ): Promise<z.infer<Schema>> {
@@ -276,8 +287,8 @@ export function createEstimator(opts: {
               betas: ["server-side-fallback-2026-07-01"],
               fallbacks: "default",
               output_config: { effort, format: betaZodOutputFormat(schema) },
-              system: `${system}\n\n${SEARCH_PROMPT}`,
-              tools: [webSearchTool],
+              system,
+              tools: [webSearchTool(maxSearches)],
               messages,
             },
             { timeout },
@@ -331,7 +342,8 @@ export function createEstimator(opts: {
     if (previousSite !== null) kept.add(previousSite);
     if (opts.webSearch && hasUserText) {
       try {
-        return await searchRequest(schema, content, SYSTEM_PROMPT, kept);
+        const system = `${SYSTEM_PROMPT}\n\n${SEARCH_PROMPT}`;
+        return await searchRequest(schema, content, system, MAX_MEAL_SEARCHES, kept);
       } catch (error) {
         // Only a rejected request is retried: other failures may have used up the time.
         if (!(error instanceof EstimateError) || error.reason !== "api_400") throw error;
@@ -470,6 +482,18 @@ The user's message: ${text}`,
         "low",
       );
       return kind;
+    },
+
+    async suggest({ restaurant, budget }) {
+      if (!opts.webSearch) throw new EstimateError("search_off");
+      const amount = budget ? `${budget.calories} kcal and ${budget.protein_g} g protein` : "none";
+      return searchRequest(
+        SuggestionsSchema,
+        [{ type: "text", text: `Restaurant: ${restaurant}\nBudget for this meal: ${amount}.` }],
+        SUGGEST_SYSTEM_PROMPT,
+        MAX_SUGGEST_SEARCHES,
+        new Set(),
+      );
     },
   };
 }

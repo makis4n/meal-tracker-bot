@@ -2,6 +2,7 @@ import { normaliseMealName, parseCommand, parseMealNumber } from "./commands";
 import * as store from "./db";
 import { EstimateError, sourceUrl, type Estimator, type MealEstimate } from "./estimate";
 import {
+  formatCheckReply,
   formatDailyMeals,
   formatDailyReply,
   formatDateLabel,
@@ -13,6 +14,7 @@ import {
   formatRecipeReply,
   formatSavedMeals,
   formatSavedReply,
+  formatSuggestions,
   formatTotalsLine,
   formatWeek,
   helpText,
@@ -21,6 +23,7 @@ import {
   AIM_TOLERANCE,
   aimError,
   mealAim,
+  mealBudget,
   portionRecipe,
   type MealAim,
   type PortionAim,
@@ -29,6 +32,7 @@ import {
   type AfterRecipeKind,
   readStoredRecipe,
 } from "./recipe";
+import type { Suggestions } from "./suggest";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "./telegram";
 import { addDays, formatClock, localDate, localMinutes, parseClock } from "./time";
 
@@ -58,6 +62,11 @@ const CORRECTION_FAILED = "Couldn't apply that correction. Reply again to retry.
 const NO_MEAL_TO_CORRECT =
   "That message isn't tied to a logged meal. To log something new, send it without replying.";
 const UNREADABLE_FILE = "I can't read that file. Send it as a photo instead.";
+const CHECK_USAGE = "Usage: /check burger and fries, or send a photo with /check as its caption.";
+const SUGGEST_USAGE = "Usage: /suggest bastard burgers";
+const SEARCH_OFF = "Web search is turned off, so menus can't be looked up.";
+const SUGGEST_FAILED = "Couldn't look that up. Try again, or check the name.";
+const NO_MENU = "I couldn't find a menu for that. Try the full name, or add the city.";
 // Telegram re-encodes photos as JPEG, but a file arrives as it is, and Claude reads only these.
 const DOCUMENT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 // A message sent this soon after a meal may be a correction of it, even without a reply.
@@ -126,22 +135,15 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
   if (message.text?.startsWith("/")) {
     await handleCommand(command, message, deps);
   } else if (message.caption?.trimStart().startsWith("/")) {
-    // A captioned photo is otherwise logged as eaten, which is wrong for, say, "/recipe ...".
-    await reply(message, COMMAND_IN_CAPTION, deps);
+    await handleCaptionCommand(message, deps);
   } else if (message.photo?.length) {
-    const largest = message.photo.reduce((a, b) =>
-      b.width * b.height > a.width * a.height ? b : a,
-    );
-    await logPhoto(largest.file_id, message, deps);
+    await logPhoto(largestPhoto(message.photo).file_id, message, deps);
   } else if (message.document?.mime_type?.startsWith("image/")) {
-    const { file_id, file_size, mime_type } = message.document;
-    const readable =
-      mime_type !== undefined &&
-      DOCUMENT_IMAGE_TYPES.includes(mime_type) &&
-      file_size !== undefined &&
-      file_size <= MAX_DOCUMENT_BYTES;
-    if (readable) await logPhoto(file_id, message, deps);
-    else await reply(message, UNREADABLE_FILE, deps);
+    if (isReadableImage(message.document)) {
+      await logPhoto(message.document.file_id, message, deps);
+    } else {
+      await reply(message, UNREADABLE_FILE, deps);
+    }
   } else if (message.text) {
     if (!message.reply_to_message) {
       // Before the follow-up check, so a saved name sent right after a meal is not a correction.
@@ -167,7 +169,17 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
         recipeAge >= 0 &&
         recipeAge <= FOLLOW_UP_WINDOW_SECONDS &&
         (!recent || recipe.created_at >= recent.logged_at);
-      if (recipe && afterRecipe) {
+      // After /check or /suggest, the next message is about that ("without fries", or what
+      // was ordered). Offering it as a correction of the meal logged before could alter that
+      // meal, so it is estimated as a new one, which says so itself when it is not a meal.
+      const aside = (await store.getChatSettings(deps.db, chatId))?.last_aside_at ?? null;
+      const asideAge = aside === null ? -1 : message.date - aside;
+      // Storing a meal or a recipe clears the marker, so no comparison with them is needed.
+      const afterAside =
+        aside !== null && asideAge >= 0 && asideAge <= FOLLOW_UP_WINDOW_SECONDS;
+      if (afterAside) {
+        await logText(message.text, message, deps);
+      } else if (recipe && afterRecipe) {
         await routeAfterRecipe(recipe, message.text, message, deps);
       } else if (recent && age >= 0 && age <= FOLLOW_UP_WINDOW_SECONDS) {
         await logFollowUp(recent, message.text, message, deps);
@@ -197,6 +209,47 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
       else await changeRecipe(recipe, message.text, message, deps);
     }
   }
+}
+
+/** Handle a photo or file whose caption is a command. Only /check works that way. */
+async function handleCaptionCommand(message: TelegramMessage, deps: Deps): Promise<void> {
+  const caption = message.caption ?? "";
+  const { photo, document } = message;
+  if (parseCommand(caption)?.name === "check") {
+    if (photo?.length) {
+      await checkPhoto(largestPhoto(photo).file_id, afterCommand(caption), message, deps);
+      return;
+    }
+    if (document) {
+      if (isReadableImage(document)) {
+        await checkPhoto(document.file_id, afterCommand(caption), message, deps);
+      } else {
+        await reply(message, UNREADABLE_FILE, deps);
+      }
+      return;
+    }
+  }
+  // A captioned photo is otherwise logged as eaten, which is wrong for, say, "/recipe ...".
+  await reply(message, COMMAND_IN_CAPTION, deps);
+}
+
+function largestPhoto(photos: NonNullable<TelegramMessage["photo"]>) {
+  return photos.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a));
+}
+
+/** Whether a file is an image of a type and size that can be estimated from. */
+function isReadableImage({ mime_type, file_size }: NonNullable<TelegramMessage["document"]>) {
+  return (
+    mime_type !== undefined &&
+    DOCUMENT_IMAGE_TYPES.includes(mime_type) &&
+    file_size !== undefined &&
+    file_size <= MAX_DOCUMENT_BYTES
+  );
+}
+
+/** What follows the command, taken from the whole text to keep its line breaks. */
+function afterCommand(text: string): string {
+  return text.trim().replace(/^\S+\s*/, "");
 }
 
 async function handleCommand(
@@ -383,12 +436,30 @@ async function handleCommand(
     }
     case "recipe": {
       // Taken from the message text rather than the arguments, to keep its line breaks.
-      const request = (message.text ?? "").trim().replace(/^\S+\s*/, "");
+      const request = afterCommand(message.text ?? "");
       if (!request) {
         await send(RECIPE_USAGE);
         return;
       }
       await makeRecipe(request, message, deps);
+      return;
+    }
+    case "check": {
+      const text = afterCommand(message.text ?? "");
+      if (!text) {
+        await send(CHECK_USAGE);
+        return;
+      }
+      await checkMeal(message, deps, () => deps.estimator.estimate({ text }));
+      return;
+    }
+    case "suggest": {
+      const restaurant = afterCommand(message.text ?? "");
+      if (!restaurant) {
+        await send(SUGGEST_USAGE);
+        return;
+      }
+      await suggestOrder(restaurant, message, deps);
       return;
     }
     case "goal": {
@@ -463,11 +534,16 @@ async function handleCommand(
   }
 }
 
+/** A Telegram file as the estimator takes images. */
+async function downloadImage(fileId: string, deps: Deps) {
+  const { bytes, mediaType } = await deps.telegram.downloadFile(fileId);
+  return { base64: Buffer.from(bytes).toString("base64"), mediaType };
+}
+
 async function logPhoto(fileId: string, message: TelegramMessage, deps: Deps): Promise<void> {
   const estimate = await tryEstimate(message, deps, async () => {
-    const { bytes, mediaType } = await deps.telegram.downloadFile(fileId);
-    const base64 = Buffer.from(bytes).toString("base64");
-    return deps.estimator.estimate({ image: { base64, mediaType }, text: message.caption });
+    const image = await downloadImage(fileId, deps);
+    return deps.estimator.estimate({ image, text: message.caption });
   });
   if (estimate) await logMeal(estimate, "photo", message.caption ?? null, message, deps);
 }
@@ -488,6 +564,78 @@ async function logText(
     deps,
     afterRecipe ? NOT_A_MEAL_AFTER_RECIPE : NOT_A_MEAL,
   );
+}
+
+/** /check on an image, with `text` being any words after the command. */
+async function checkPhoto(
+  fileId: string,
+  text: string,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  await checkMeal(message, deps, async () => {
+    const image = await downloadImage(fileId, deps);
+    return deps.estimator.estimate(text ? { image, text } : { image });
+  });
+}
+
+/** Reply with a meal's numbers and what today would come to with it, storing nothing. */
+async function checkMeal(
+  message: TelegramMessage,
+  deps: Deps,
+  run: () => Promise<MealEstimate>,
+): Promise<void> {
+  await store.markAside(deps.db, message.chat.id, message.date);
+  const estimate = await tryEstimate(message, deps, run);
+  if (!estimate) return;
+  if (!estimate.is_meal) {
+    await reply(message, NOT_A_MEAL, deps);
+    return;
+  }
+  const chatId = message.chat.id;
+  const date = localDate(message.date, deps.config.timeZone);
+  const { calories, protein_g } = mealValues(estimate);
+  const logged = await store.totalsForDate(deps.db, chatId, date);
+  const text = formatCheckReply({
+    meal: { ...estimate, calories, protein_g },
+    totals: { calories: logged.calories + calories, protein_g: logged.protein_g + protein_g },
+    targets: await store.getTargets(deps.db, chatId),
+  });
+  await reply(message, text, deps);
+}
+
+/** Reply with what to order at a restaurant, fitted to what a meal should come to now. */
+async function suggestOrder(
+  restaurant: string,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  const chatId = message.chat.id;
+  const date = localDate(message.date, deps.config.timeZone);
+  const { aim } = (await loadPlan(deps.db, chatId)).result;
+  const targets = await store.getTargets(deps.db, chatId);
+  const logged = await store.totalsForDate(deps.db, chatId, date);
+  const budget = mealBudget(aim, targets?.calories ?? null, logged.calories);
+  await store.markAside(deps.db, chatId, message.date);
+  await showTyping(message, deps);
+  let suggestions: Suggestions;
+  try {
+    suggestions = await deps.estimator.suggest({ restaurant, budget });
+  } catch (error) {
+    const reason = error instanceof EstimateError ? error.reason : "unexpected";
+    if (reason === "search_off") {
+      await reply(message, SEARCH_OFF, deps);
+      return;
+    }
+    console.error(`Suggestion failed (${reason})`, error);
+    await reply(message, SUGGEST_FAILED, deps);
+    return;
+  }
+  if (!suggestions.found || suggestions.options.length === 0) {
+    await reply(message, [NO_MENU, suggestions.note].filter(Boolean).join(" "), deps);
+    return;
+  }
+  await reply(message, formatSuggestions({ suggestions, budget }), deps);
 }
 
 /** Log a saved meal again. Its stored values are used as they are, without the model. */

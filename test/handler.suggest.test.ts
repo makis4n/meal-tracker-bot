@@ -1,0 +1,245 @@
+import { describe, expect, it, vi } from "vitest";
+import { EstimateError } from "../src/estimate";
+import type { Suggestions } from "../src/suggest";
+import {
+  at,
+  createBot,
+  estimateOf,
+  meals,
+  NOTHING_STORED,
+  OWNER,
+  rowCounts,
+  STRANGER,
+} from "./helpers";
+
+const USAGE = "Usage: /suggest bastard burgers";
+const SEARCH_OFF = "Web search is turned off, so menus can't be looked up.";
+const FAILED = "Couldn't look that up. Try again, or check the name.";
+const NO_MENU = "I couldn't find a menu for that. Try the full name, or add the city.";
+
+const menu: Suggestions = {
+  found: true,
+  restaurant: "Bastard Burgers",
+  options: [
+    {
+      name: "Single cheeseburger, no fries",
+      calories: 520,
+      protein_g: 28,
+      estimated: false,
+      reason: "Lean for a burger",
+    },
+    {
+      name: "Chicken salad",
+      calories: 450,
+      protein_g: 38,
+      estimated: true,
+      reason: "Most protein for the calories.",
+    },
+  ],
+  note: "",
+};
+
+/** Log one meal. Sent as a photo, which is always a new meal. */
+async function log(bot: ReturnType<typeof createBot>, calories: number, protein: number) {
+  bot.estimator.willReturn(estimateOf("Lunch", calories, protein));
+  await bot.send({ photo: [{ file_id: "lunch", width: 800, height: 600 }] });
+}
+
+/** The budget /suggest passes on for a bot in its current state. */
+async function budgetFor(bot: ReturnType<typeof createBot>) {
+  bot.estimator.willSuggest(menu);
+  await bot.send({ text: "/suggest bastard burgers" });
+  return bot.estimator.suggestions.at(-1)!.budget;
+}
+
+describe("/suggest", () => {
+  it.each(["/suggest bastard burgers", "/suggest@SomeBot bastard burgers"])(
+    "looks up the restaurant named in %j once",
+    async (text) => {
+      const { send, estimator } = createBot();
+      estimator.willSuggest(menu);
+
+      await send({ text });
+
+      expect(estimator.suggestions).toEqual([{ restaurant: "bastard burgers", budget: null }]);
+    },
+  );
+
+  it("sends the typing indicator", async () => {
+    const { send, estimator, telegram } = createBot();
+    estimator.willSuggest(menu);
+
+    await send({ text: "/suggest bastard burgers" });
+
+    expect(telegram.actions).toEqual([OWNER]);
+  });
+
+  it("answers the bare command with the usage line without looking anything up", async () => {
+    const { send, estimator, telegram } = createBot();
+
+    await send({ text: "/suggest" });
+
+    expect(telegram.sent.map((m) => m.text)).toEqual([USAGE]);
+    expect(estimator.suggestions).toEqual([]);
+  });
+
+  it("replies to the owner's message with the options for the budget", async () => {
+    const { send, estimator, telegram } = createBot();
+    await send({ text: "/goal 1950 150" });
+    estimator.willSuggest(menu);
+
+    await send({ text: "/suggest bastard burgers" });
+
+    expect(telegram.sent.at(-1)).toMatchObject({ chatId: OWNER, replyTo: 2 });
+    expect(telegram.lastText).toBe(
+      [
+        "Bastard Burgers, for about 650 kcal and 50 g protein:",
+        "1. Single cheeseburger, no fries: 520 kcal, 28 g protein. Lean for a burger.",
+        "2. Chicken salad: ~450 kcal, ~38 g protein. Most protein for the calories.",
+        "",
+        "~ marks an estimate; the others are published figures.",
+        "Send what you order to log it.",
+      ].join("\n"),
+    );
+  });
+});
+
+describe("the /suggest budget", () => {
+  async function withTargets() {
+    const bot = createBot();
+    await bot.send({ text: "/goal 1950 150" });
+    return bot;
+  }
+
+  it("is the aim for one of three meals when nothing is logged", async () => {
+    expect(await budgetFor(await withTargets())).toEqual({ calories: 650, protein_g: 50 });
+  });
+
+  it("lowers the calories to what is left today when that is less", async () => {
+    const bot = await withTargets();
+    await log(bot, 1500, 60);
+
+    expect(await budgetFor(bot)).toEqual({ calories: 450, protein_g: 50 });
+  });
+
+  it("is the plain aim again once the target is passed", async () => {
+    const bot = await withTargets();
+    await log(bot, 2100, 60);
+
+    expect(await budgetFor(bot)).toEqual({ calories: 650, protein_g: 50 });
+  });
+
+  it("follows /plan and the daily saved meals", async () => {
+    const bot = await withTargets();
+    await log(bot, 150, 30);
+    await bot.send({ text: "/save shake" });
+    await bot.send({ text: "/daily shake" });
+    await bot.send({ text: "/plan 4" });
+
+    // (1,950 - 150) / 4 and (150 - 30) / 4
+    expect(await budgetFor(bot)).toEqual({ calories: 450, protein_g: 30 });
+  });
+});
+
+describe("/suggest without a menu", () => {
+  it.each<[string, Suggestions, string]>([
+    ["nothing is found", { ...menu, found: false, options: [], note: "" }, NO_MENU],
+    ["nothing is found, despite options", { ...menu, found: false }, NO_MENU],
+    ["there are no options", { ...menu, options: [] }, NO_MENU],
+    [
+      "nothing is found and there is a note",
+      { ...menu, found: false, options: [], note: "No such place." },
+      `${NO_MENU} No such place.`,
+    ],
+  ])("says so when %s", async (_label, result, expected) => {
+    const { send, estimator, telegram } = createBot();
+    estimator.willSuggest(result);
+
+    await send({ text: "/suggest nowhere" });
+
+    expect(telegram.sent).toMatchObject([{ text: expected, replyTo: 1 }]);
+  });
+
+  it.each([
+    ["web search is off", new EstimateError("search_off"), SEARCH_OFF],
+    ["the search times out", new EstimateError("timeout"), FAILED],
+    ["something else is thrown", new Error("boom"), FAILED],
+  ])("says so when %s", async (_label, failure, expected) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { send, estimator, telegram } = createBot();
+    estimator.willSuggest(failure);
+
+    await expect(send({ text: "/suggest bastard burgers" })).resolves.toBeDefined();
+
+    expect(telegram.sent).toMatchObject([{ text: expected, replyTo: 1 }]);
+  });
+});
+
+describe("after a /suggest", () => {
+  it.each<[string, Suggestions | Error]>([
+    ["a menu", menu],
+    ["no menu", { ...menu, found: false, options: [] }],
+    ["a failure", new EstimateError("timeout")],
+  ])("has stored nothing after %s, and logs the next message as usual", async (_label, result) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { send, estimator } = createBot();
+    estimator.willSuggest(result);
+    await send({ text: "/suggest bastard burgers" });
+
+    expect(await rowCounts()).toEqual({ ...NOTHING_STORED, processed_updates: 1 });
+
+    estimator.willReturn(estimateOf("Chicken salad", 450, 38));
+    await send({ text: "chicken salad" });
+
+    expect(estimator.estimates).toEqual([{ text: "chicken salad" }]);
+    expect(estimator.interpretations).toEqual([]);
+    expect(await rowCounts()).toMatchObject({ meals: 1 });
+  });
+
+  it("logs what was ordered as a new meal, not as a correction of an earlier one", async () => {
+    const bot = createBot();
+    await log(bot, 900, 40);
+    bot.estimator.willSuggest(menu);
+    await bot.send({ text: "/suggest bastard burgers" });
+    bot.estimator.willReturn(estimateOf("Chicken salad", 450, 38));
+
+    await bot.send({ text: "chicken salad" });
+
+    expect(bot.estimator.interpretations).toEqual([]);
+    expect((await meals()).map((m) => m.description)).toEqual(["Lunch", "Chicken salad"]);
+  });
+
+  it("offers messages to the last meal again an hour after the suggestion", async () => {
+    const bot = createBot();
+    await log(bot, 900, 40);
+    bot.estimator.willSuggest(menu);
+    await bot.send({ text: "/suggest bastard burgers", date: at("2026-12-21T11:10:00Z") });
+    bot.estimator.willReturn(estimateOf("Snack", 300, 10));
+    await bot.send({
+      photo: [{ file_id: "snack", width: 800, height: 600 }],
+      date: at("2026-12-21T12:05:00Z"),
+    });
+    bot.estimator.willInterpret({ target: "new_meal", estimate: estimateOf("Tea", 2, 0) });
+
+    // 13:15 Stockholm time: over an hour after the suggestion, ten minutes after the snack.
+    await bot.send({ text: "tea", date: at("2026-12-21T12:15:00Z") });
+
+    expect(bot.estimator.interpretations).toHaveLength(1);
+  });
+});
+
+describe("/suggest from others", () => {
+  it.each([
+    ["another user", { from: { id: STRANGER }, chat: { id: STRANGER, type: "private" } }],
+    ["the owner in a group chat", { chat: { id: -100, type: "group" } }],
+  ])("silently ignores %s", async (_label, who) => {
+    const { send, telegram, estimator } = createBot();
+
+    await send({ ...who, text: "/suggest x" });
+
+    expect(telegram.sent).toEqual([]);
+    expect(telegram.actions).toEqual([]);
+    expect(estimator.suggestions).toEqual([]);
+    expect(await rowCounts()).toEqual(NOTHING_STORED);
+  });
+});

@@ -101,6 +101,26 @@ export function mealAim(
   };
 }
 
+/**
+ * What a meal eaten out now should come to: the aim for one main meal, with its calories
+ * lowered to what is left today when that is less.
+ *
+ * @param aim The aim for one main meal, or null.
+ * @param calorieTarget The daily calorie target, or null.
+ * @param loggedCalories Calories logged today.
+ * @returns The budget, or null if there is no aim. The calories stay those of the aim when
+ *   nothing is left today.
+ */
+export function mealBudget(
+  aim: PortionAim | null,
+  calorieTarget: number | null,
+  loggedCalories: number,
+): PortionAim | null {
+  if (!aim || calorieTarget === null) return aim;
+  const left = calorieTarget - loggedCalories;
+  return left > 0 && left < aim.calories ? { calories: left, protein_g: aim.protein_g } : aim;
+}
+
 /** How far off its aim, as a fraction, a portion may be before it counts as missing it. */
 export const AIM_TOLERANCE = 0.1;
 

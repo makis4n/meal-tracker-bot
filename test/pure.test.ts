@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { normaliseMealName, parseCommand, parseMealNumber } from "../src/commands";
 import {
+  formatCheckReply,
   formatEstimateReply,
   formatRecipeChangeReply,
+  formatSuggestions,
   formatTotalsLine,
   formatWeek,
   helpText,
@@ -10,6 +12,7 @@ import {
 import {
   aimError,
   mealAim,
+  mealBudget,
   portionRecipe,
   type Recipe,
   readStoredRecipe,
@@ -23,6 +26,7 @@ import {
   parseClock,
 } from "../src/time";
 import { sourceUrl } from "../src/estimate";
+import type { Suggestions } from "../src/suggest";
 import { at } from "./helpers";
 
 const ZONE = "Europe/Stockholm";
@@ -375,6 +379,27 @@ describe("mealAim", () => {
   });
 });
 
+describe("mealBudget", () => {
+  const AIM = { calories: 650, protein_g: 50 };
+
+  it.each([
+    ["nothing is logged", 1950, 0, 650],
+    ["more than the aim is left", 1950, 1299, 650],
+    ["exactly the aim is left", 1950, 1300, 650],
+    ["less than the aim is left", 1950, 1500, 450],
+    ["1 kcal is left", 1950, 1949, 1],
+    ["nothing is left", 1950, 1950, 650],
+    ["the target is passed", 1950, 2100, 650],
+    ["there is no calorie target", null, 1500, 650],
+  ])("gives the right calories when %s", (_label, target, logged, calories) => {
+    expect(mealBudget(AIM, target, logged)).toEqual({ calories, protein_g: 50 });
+  });
+
+  it("gives no budget without an aim", () => {
+    expect(mealBudget(null, 1950, 0)).toBeNull();
+  });
+});
+
 describe("aimError", () => {
   const AIM = { calories: 1000, protein_g: 50 };
 
@@ -398,6 +423,12 @@ describe("aimError", () => {
 });
 
 describe("helpText", () => {
+  it("has a Before you eat section with /check and /suggest", () => {
+    expect(helpText()).toContain(
+      "\n<b>Before you eat</b>\n/check burger and fries - a meal's calories and protein, without logging it\n/suggest bastard burgers - what to order there to fit your targets\n",
+    );
+  });
+
   it("says that naming a restaurant or brand looks up its figures", () => {
     expect(helpText()).toContain(
       "\nName a restaurant or brand and I'll look up its published figures.\n",
@@ -496,5 +527,102 @@ describe("formatRecipeChangeReply", () => {
 
   it("says Changed as asked for an empty summary", () => {
     expect(reply({ summary: "" }).split("\n")[0]).toBe("Changed as asked.");
+  });
+});
+
+describe("formatCheckReply", () => {
+  it("is the meal, its items, the confidence and the day with it, against the targets", () => {
+    expect(
+      formatCheckReply({
+        meal: {
+          description: "Burger",
+          calories: 650,
+          protein_g: 45,
+          items: [{ name: "Patty", grams: 150, calories: 650, protein_g: 45 }],
+          confidence: "low",
+          note: "Size is a guess.",
+        },
+        totals: { calories: 1550, protein_g: 85 },
+        targets: { calories: 1950, protein_g: 150 },
+      }),
+    ).toBe(
+      [
+        "Burger: 650 kcal, 45 g protein",
+        "• Patty, 150 g: 650 kcal, 45 g",
+        "Confidence: low. Size is a guess.",
+        "",
+        "Not logged. With it, today would be: 1,550 / 1,950 kcal · 85 / 150 g protein",
+      ].join("\n"),
+    );
+  });
+});
+
+describe("formatSuggestions", () => {
+  const option = (fields: Partial<Suggestions["options"][number]> = {}) => ({
+    name: "Salad",
+    calories: 450,
+    protein_g: 38,
+    estimated: false,
+    reason: "Lean.",
+    ...fields,
+  });
+  const format = (
+    fields: Partial<Suggestions> = {},
+    budget: { calories: number; protein_g: number } | null = null,
+  ) =>
+    formatSuggestions({
+      suggestions: { found: true, restaurant: "Diner", options: [option()], note: "", ...fields },
+      budget,
+    }).split("\n");
+  const PUBLISHED = "1. Salad: 450 kcal, 38 g protein. Lean.";
+  const LAST = "Send what you order to log it.";
+
+  it("shows the budget in the heading, with a thousands separator", () => {
+    expect(format({}, { calories: 1200, protein_g: 50 })[0]).toBe(
+      "Diner, for about 1,200 kcal and 50 g protein:",
+    );
+  });
+
+  it("has no estimate line without a budget when every figure is published", () => {
+    expect(format()).toEqual(["Diner, most protein for the calories:", PUBLISHED, "", LAST]);
+  });
+
+  it("says they are all estimates when none is published", () => {
+    expect(format({ options: [option({ estimated: true })] }).slice(1)).toEqual([
+      "1. Salad: ~450 kcal, ~38 g protein. Lean.",
+      "",
+      "These are estimates; no published figures were found.",
+      LAST,
+    ]);
+  });
+
+  it("shows only four options, and judges the estimate line on those", () => {
+    const four = [1, 2, 3, 4].map(() => option());
+
+    const lines = format({ options: [...four, option({ name: "Fifth", estimated: true })] });
+
+    expect(lines.slice(4)).toEqual(["4. Salad: 450 kcal, 38 g protein. Lean.", "", LAST]);
+  });
+
+  it.each([
+    ["", ""],
+    ["Lean", " Lean."],
+    ["Lean.", " Lean."],
+    ["Lean!", " Lean!"],
+    ["Lean?", " Lean?"],
+  ])("punctuates the reason %j", (reason, shown) => {
+    expect(format({ options: [option({ reason })] })[1]).toBe(
+      `1. Salad: 450 kcal, 38 g protein.${shown}`,
+    );
+  });
+
+  it("puts a note directly above the last line", () => {
+    expect(format({ note: "Menu from 2025." }).slice(-3)).toEqual(["", "Menu from 2025.", LAST]);
+  });
+
+  it("separates thousands in kcal and shows protein as a whole number", () => {
+    expect(format({ options: [option({ calories: 1249.6, protein_g: 37.6 })] })[1]).toBe(
+      "1. Salad: 1,250 kcal, 38 g protein. Lean.",
+    );
   });
 });
