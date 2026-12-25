@@ -26,6 +26,17 @@ const NO_BODY = [
 ].join("\n");
 const READY = "Send /targets for suggested daily targets.";
 const NEXT = "Send that as your next message.";
+const RETRY = "I couldn't read that just now. Send it again.";
+const FULL =
+  "That would make your body note too long. Send /memory body with the whole note, in under 800 characters.";
+const APPLE = {
+  is_meal: true,
+  description: "Apple",
+  items: [{ name: "Apple", grams: 150, calories: 80, protein_g: 0 }],
+  confidence: "high" as const,
+  note: "",
+  source: "",
+};
 
 const BODY_TEXT = "178 cm, 74 kg, 31, male, moderately active";
 const body = (fields: Partial<Body> = {}): Body => ({
@@ -421,13 +432,32 @@ describe("/targets", () => {
   it.each([
     ["not JSON", "not json"],
     ["not a body", '{"height_cm":178}'],
-  ])("treats stored numbers that are %s as no body note", async (_label, json) => {
-    const { send, telegram } = createBot();
+  ])("reads the note again when the stored numbers are %s", async (_label, json) => {
+    const bot = createBot();
     await storeBodyJson(json);
+    bot.estimator.willReadBody(body());
 
-    await send({ text: "/targets" });
+    await bot.send({ text: "/targets" });
 
-    expect(telegram.lastText).toBe(NO_BODY);
+    expect(bot.estimator.bodyReads).toEqual(["x"]);
+    expect(bot.telegram.lastText).toContain("/goal");
+    expect(await rows("SELECT body, body_json FROM memory")).toEqual([
+      { body: "x", body_json: JSON.stringify(body()) },
+    ]);
+  });
+
+  it("says so, and does not wait, when the note still cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const bot = createBot();
+    await setBody(bot, new EstimateError("timeout"));
+    bot.estimator.willReadBody(new EstimateError("timeout"));
+
+    await bot.send({ text: "/targets" });
+
+    expect(bot.telegram.lastText).toBe(`Body: ${BODY_TEXT}\n${UNREADABLE}`);
+    expect(await rows("SELECT awaiting_body_at FROM chat_settings")).not.toContainEqual({
+      awaiting_body_at: expect.any(Number),
+    });
   });
 
   it("names what is missing from an incomplete body note", async () => {
@@ -664,19 +694,24 @@ describe("being asked for body details", () => {
       source: "",
     });
     await bot.send(next);
-    bot.estimator.willReturn({
+    const bread = {
       is_meal: true,
       description: "Bread",
       items: [{ name: "Bread", grams: 50, calories: 130, protein_g: 4 }],
-      confidence: "medium",
+      confidence: "medium" as const,
       note: "",
       source: "",
-    });
+    };
+    // After the photo the text is a possible correction of it; after the command, a new meal.
+    bot.estimator.willReturn(bread);
+    bot.estimator.willInterpret({ target: "new_meal", estimate: bread });
 
-    await bot.send({ text: "178 cm", date: NOON + 4000 });
+    // Well inside the ten minutes, so only the cleared waiting keeps it from being an answer.
+    await bot.send({ text: "178 cm", date: NOON + 60 });
 
-    // The later text was handled as a message, not read as body details.
     expect(bot.estimator.bodyReads).toEqual([]);
+    // Handled as a meal instead.
+    expect(bot.telegram.lastText).toContain("kcal");
   });
 
   it("stops waiting after ten minutes", async () => {
@@ -707,24 +742,111 @@ describe("being asked for body details", () => {
     expect(await bodyNote()).toBe(BODY_TEXT);
   });
 
-  it("falls back to ordinary handling when the answer cannot be read", async () => {
+  it("says so and keeps waiting when the answer cannot be read", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const bot = createBot();
     await bot.send({ text: "/memory body" });
-    bot.estimator.willReadBody(new EstimateError("timeout"));
-    bot.estimator.willReturn({
-      is_meal: false,
-      description: "",
-      items: [],
-      confidence: "low",
-      note: "",
-      source: "",
-    });
+    bot.estimator.willReadBody(new EstimateError("timeout"), body());
 
     await bot.send({ text: BODY_TEXT });
 
+    expect(bot.telegram.lastText).toBe(RETRY);
     expect(await bodyNote()).toBeNull();
-    expect(bot.estimator.estimates).toHaveLength(1);
+    // Not passed on as a meal.
+    expect(bot.estimator.estimates).toEqual([]);
+    expect(bot.estimator.interpretations).toEqual([]);
+
+    await bot.send({ text: BODY_TEXT, date: NOON + 30 });
+
+    expect(await bodyNote()).toBe(BODY_TEXT);
+    expect(bot.telegram.lastText).toBe(`Saved. Body: ${BODY_TEXT}\n${READY}`);
+  });
+
+  it("does not log a saved meal when a bare number cannot be read as the answer", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const bot = createBot();
+    bot.estimator.willReturn(APPLE);
+    await bot.send({ text: "an apple" });
+    await bot.send({ text: "/save apple", date: NOON + 1 });
+    await setBody(bot, body({ age: 0 }), "178 cm, 74 kg, male, moderately active");
+    bot.estimator.willReadBody(new EstimateError("rate_limit"));
+
+    // The saved meal is number 1, and so is the answer.
+    await bot.send({ text: "1", date: NOON + 2 });
+
+    expect(bot.telegram.lastText).toBe(RETRY);
+    expect(await rowCounts()).toMatchObject({ meals: 1 });
+  });
+
+  it("does not take a meal as an answer when a failed read left the note without numbers", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const bot = createBot();
+    await setBody(bot, new EstimateError("timeout"));
+    // /targets reads the stored note again, and it is complete, so nothing is asked.
+    bot.estimator.willReadBody(body());
+    await bot.send({ text: "/targets" });
+    expect(bot.telegram.lastText).toContain("/goal");
+    bot.estimator.willReturn(APPLE);
+
+    await bot.send({ text: "an apple", date: NOON + 60 });
+
+    expect(await bodyNote()).toBe(BODY_TEXT);
+    expect(bot.estimator.bodyReads).toHaveLength(2);
+    expect(await rowCounts()).toMatchObject({ meals: 1 });
+  });
+
+  it("does not take a meal as an answer when the old note is read slightly differently", async () => {
+    const bot = createBot();
+    await setBody(bot, body({ age: 0 }), "5 ft 10, 74 kg, male, moderately active");
+    // The same note read again, with the height converted a little differently.
+    bot.estimator.willReadBody(body({ age: 0, height_cm: 177.8 }));
+    bot.estimator.willReturn(APPLE);
+
+    await bot.send({ text: "an apple" });
+
+    expect(await bodyNote()).toBe("5 ft 10, 74 kg, male, moderately active");
+    expect(await rowCounts()).toMatchObject({ meals: 1 });
+  });
+
+  it("says the note would be too long, without treating the answer as a meal", async () => {
+    const bot = createBot();
+    const long = `178 cm, 74 kg, male, moderately active. ${"x".repeat(750)}`;
+    await setBody(bot, body({ age: 0 }), long);
+    bot.estimator.willReadBody(body());
+
+    await bot.send({ text: "I am 31 years old" });
+
+    expect(bot.telegram.lastText).toBe(FULL);
+    expect(await bodyNote()).toBe(long);
+    expect(bot.estimator.estimates).toEqual([]);
+  });
+
+  it("still handles a meal as a meal when the note is nearly full", async () => {
+    const bot = createBot();
+    const long = `178 cm, 74 kg, male, moderately active. ${"x".repeat(750)}`;
+    await setBody(bot, body({ age: 0 }), long);
+    bot.estimator.willReadBody(body({ age: 0 }));
+    bot.estimator.willReturn(APPLE);
+
+    await bot.send({ text: "an apple" });
+
+    expect(await rowCounts()).toMatchObject({ meals: 1 });
+  });
+
+  it("reads the note again for /memory body when a failed read left it without numbers", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const bot = createBot();
+    await setBody(bot, new EstimateError("timeout"), "178 cm, 74 kg, male, moderately active");
+    bot.estimator.willReadBody(body({ age: 0 }));
+
+    await bot.send({ text: "/memory body" });
+
+    expect(bot.telegram.lastText).toBe(
+      `Body: 178 cm, 74 kg, male, moderately active\nFor /targets I still need: age. ${NEXT}`,
+    );
+    bot.estimator.willReadBody(body());
+    await bot.send({ text: "31", date: NOON + 30 });
+    expect(bot.telegram.lastText).toContain(READY);
   });
 
   it("does not take a saved meal's number as an ordinary message while it is waiting", async () => {

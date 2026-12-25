@@ -152,6 +152,8 @@ const MEMORY_USAGE =
 const MEMORY_TOO_LONG = `That is too long. Keep it under ${NOTE_LIMIT} characters.`;
 const BODY_UNREADABLE =
   "I couldn't read that into numbers, so /targets won't work until you set it again.";
+const BODY_RETRY = "I couldn't read that just now. Send it again.";
+const BODY_FULL = `That would make your body note too long. Send /memory body with the whole note, in under ${NOTE_LIMIT} characters.`;
 const WEIGHT_USAGE = "Usage: /weight 74.2";
 const NO_WEIGHT = "No weight logged. /weight 74.2 logs one.";
 // The days, today included, within which an earlier weight is worth comparing with.
@@ -808,11 +810,12 @@ async function handleCommand(
     }
     case "targets": {
       const memory = await store.getMemory(db, chatId);
-      const body = readStoredBody(memory?.body_json ?? null);
-      if (!body) {
+      if (!memory?.body) {
         await askForBody(BODY_ASK, message, deps);
         return;
       }
+      const body = readStoredBody(memory.body_json) ?? (await rereadBody(memory.body, message, deps));
+      if (!body) return;
       const { suggestion, missing } = await targetsFor(body, chatId, db);
       if (suggestion) await send(formatTargetSuggestion(suggestion));
       else await askForBody(stillNeeded(missing), message, deps);
@@ -863,8 +866,9 @@ async function showBody(
     return;
   }
   const shown = formatMemorySection("body", memory.body);
-  const body = readStoredBody(memory.body_json);
-  const missing = body ? (await targetsFor(body, chatId, deps.db)).missing : null;
+  const body = readStoredBody(memory.body_json) ?? (await rereadBody(memory.body, message, deps));
+  if (!body) return;
+  const { missing } = await targetsFor(body, chatId, deps.db);
   if (missing) await askForBody(`${shown}\n${stillNeeded(missing)}`, message, deps);
   else await deps.telegram.sendMessage(chatId, shown);
 }
@@ -875,6 +879,54 @@ async function showBody(
  * stored nothing, when the message adds no body detail: then it was not an answer, and it is
  * handled as any other message.
  */
+/**
+ * Read a stored body note whose numbers are missing, because an earlier read failed.
+ *
+ * @returns The numbers, or null after telling the owner that the note could not be read.
+ */
+async function rereadBody(
+  note: string,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<Body | null> {
+  const chatId = message.chat.id;
+  await showTyping(message, deps);
+  try {
+    const body = await deps.estimator.readBody(note);
+    await store.setMemoryBody(deps.db, chatId, note, JSON.stringify(body));
+    return body;
+  } catch (error) {
+    const reason = error instanceof EstimateError ? error.reason : "unexpected";
+    console.error(`Reading the body note failed (${reason})`, error);
+    await deps.telegram.sendMessage(
+      chatId,
+      `${formatMemorySection("body", note)}\n${BODY_UNREADABLE}`,
+    );
+    return null;
+  }
+}
+
+const NO_BODY_DETAILS: Body = {
+  height_cm: 0,
+  weight_kg: 0,
+  age: 0,
+  sex: "unknown",
+  activity: "unknown",
+  goal: "unknown",
+};
+
+/** Whether a read states a detail that the earlier one lacked. */
+function addsDetail(before: Body, after: Body): boolean {
+  return (Object.keys(NO_BODY_DETAILS) as (keyof Body)[]).some(
+    (key) => before[key] === NO_BODY_DETAILS[key] && after[key] !== NO_BODY_DETAILS[key],
+  );
+}
+
+/**
+ * Take a plain message as the answer to a question about body details.
+ *
+ * @returns False if the message is not an answer, so that it is handled as any other message.
+ */
 async function answerBody(
   text: string,
   memory: store.MemoryRow | null,
@@ -883,8 +935,10 @@ async function answerBody(
 ): Promise<boolean> {
   const chatId = message.chat.id;
   const before = readStoredBody(memory?.body_json ?? null);
+  // A note without numbers cannot tell an answer from any other message. The bot does not
+  // ask while one is stored, so this is only a safeguard.
+  if (memory?.body && !before) return false;
   const note = memory?.body ? `${memory.body}; ${text}` : text;
-  if (note.length > NOTE_LIMIT) return false;
   await showTyping(message, deps);
   let body: Body;
   try {
@@ -892,17 +946,17 @@ async function answerBody(
   } catch (error) {
     const reason = error instanceof EstimateError ? error.reason : "unexpected";
     console.error(`Reading the body note failed (${reason})`, error);
-    return false;
+    // Whether this was an answer is unknown, so it is not passed on as a meal.
+    await askForBody(BODY_RETRY, message, deps);
+    return true;
   }
-  const nothing: Body = {
-    height_cm: 0,
-    weight_kg: 0,
-    age: 0,
-    sex: "unknown",
-    activity: "unknown",
-    goal: "unknown",
-  };
-  if (JSON.stringify(body) === JSON.stringify(before ?? nothing)) return false;
+  // Only a detail that was missing counts. Comparing the reads as a whole would let a
+  // slightly different second reading of the old note pass any message off as an answer.
+  if (!addsDetail(before ?? NO_BODY_DETAILS, body)) return false;
+  if (note.length > NOTE_LIMIT) {
+    await deps.telegram.sendMessage(chatId, BODY_FULL);
+    return true;
+  }
   await store.setMemoryBody(deps.db, chatId, note, JSON.stringify(body));
   const saved = `Saved. ${formatMemorySection("body", note)}`;
   const { missing } = await targetsFor(body, chatId, deps.db);
@@ -911,7 +965,6 @@ async function answerBody(
   return true;
 }
 
-/** Suggested targets from the body note, with the last logged weight in place of its own. */
 async function targetsFor(body: Body, chatId: number, db: D1Database) {
   return suggestTargets(body, (await store.latestWeight(db, chatId))?.kg ?? null);
 }
