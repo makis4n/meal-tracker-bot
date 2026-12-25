@@ -124,6 +124,8 @@ export interface ChatSettings {
   main_meals: number | null;
   /** Unix seconds of the last /check or /suggest, or null. */
   last_aside_at: number | null;
+  /** Unix seconds of when the bot asked for body details, or null if it is not waiting. */
+  awaiting_body_at: number | null;
 }
 
 /**
@@ -604,7 +606,8 @@ export async function setTargets(
 export async function getChatSettings(db: D1Database, chatId: number): Promise<ChatSettings | null> {
   return db
     .prepare(
-      `SELECT summary_minutes, summary_enabled, last_summary_date, main_meals, last_aside_at
+      `SELECT summary_minutes, summary_enabled, last_summary_date, main_meals, last_aside_at,
+         awaiting_body_at
        FROM chat_settings WHERE chat_id = ?`,
     )
     .bind(chatId)
@@ -623,6 +626,27 @@ export async function markAside(db: D1Database, chatId: number, at: number): Pro
     .prepare(
       `INSERT INTO chat_settings (chat_id, last_aside_at) VALUES (?, ?)
        ON CONFLICT (chat_id) DO UPDATE SET last_aside_at = excluded.last_aside_at`,
+    )
+    .bind(chatId, at)
+    .run();
+}
+
+/**
+ * Note that the bot has asked for body details, or that it is no longer waiting for them.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param at Unix seconds of the question, or null to stop waiting.
+ */
+export async function setAwaitingBody(
+  db: D1Database,
+  chatId: number,
+  at: number | null,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO chat_settings (chat_id, awaiting_body_at) VALUES (?, ?)
+       ON CONFLICT (chat_id) DO UPDATE SET awaiting_body_at = excluded.awaiting_body_at`,
     )
     .bind(chatId, at)
     .run();

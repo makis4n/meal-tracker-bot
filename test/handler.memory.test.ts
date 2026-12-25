@@ -19,8 +19,13 @@ const UNREADABLE =
   "I couldn't read that into numbers, so /targets won't work until you set it again.";
 const WEIGHT_USAGE = "Usage: /weight 74.2";
 const NO_WEIGHT = "No weight logged. /weight 74.2 logs one.";
-const NO_BODY =
-  "I need some details first. For example: /memory body 178 cm, 74 kg, 31, male, moderately active, losing weight";
+const NO_BODY = [
+  "Tell me your height, weight, age, sex, how active you are, and whether you want to lose, maintain or gain weight.",
+  "For example: 178 cm, 74 kg, 31, male, moderately active, losing weight",
+  "Send it as your next message.",
+].join("\n");
+const READY = "Send /targets for suggested daily targets.";
+const NEXT = "Send that as your next message.";
 
 const BODY_TEXT = "178 cm, 74 kg, 31, male, moderately active";
 const body = (fields: Partial<Body> = {}): Body => ({
@@ -211,7 +216,7 @@ describe("/memory body", () => {
 
     expect(bot.estimator.bodyReads).toEqual([BODY_TEXT]);
     expect(bot.telegram.actions).toEqual([OWNER]);
-    expect(bot.telegram.lastText).toBe(`Saved. Body: ${BODY_TEXT}`);
+    expect(bot.telegram.lastText).toBe(`Saved. Body: ${BODY_TEXT}\n${READY}`);
     expect(await memoryRows()).toMatchObject([
       { body: BODY_TEXT, body_json: JSON.stringify(body()) },
     ]);
@@ -232,7 +237,7 @@ describe("/memory body", () => {
     await setBody(bot, body(fields), "something");
 
     expect(bot.telegram.lastText).toBe(
-      `Saved. Body: something\nFor /targets I still need: ${list}. Send /memory body again with everything in it.`,
+      `Saved. Body: something\nFor /targets I still need: ${list}. ${NEXT}`,
     );
   });
 
@@ -242,7 +247,7 @@ describe("/memory body", () => {
 
     await setBody(bot, body({ weight_kg: 0 }));
 
-    expect(bot.telegram.lastText).toBe(`Saved. Body: ${BODY_TEXT}`);
+    expect(bot.telegram.lastText).toBe(`Saved. Body: ${BODY_TEXT}\n${READY}`);
   });
 
   it.each([
@@ -432,7 +437,7 @@ describe("/targets", () => {
     await bot.send({ text: "/targets" });
 
     expect(bot.telegram.lastText).toBe(
-      "For /targets I still need: age, sex. Send /memory body again with everything in it.",
+      `For /targets I still need: age, sex. ${NEXT}`,
     );
   });
 
@@ -522,5 +527,224 @@ describe("memory commands from others", () => {
     expect(estimator.bodyReads).toEqual([]);
     expect(estimator.memories).toEqual([]);
     expect(await rowCounts()).toEqual(NOTHING_STORED);
+  });
+});
+
+describe("being asked for body details", () => {
+  const nothing = body({
+    height_cm: 0,
+    weight_kg: 0,
+    age: 0,
+    sex: "unknown",
+    activity: "unknown",
+    goal: "unknown",
+  });
+  const NOON = at("2026-12-21T11:00:00Z");
+  const bodyNote = async () =>
+    (await rows<{ body: string | null }>("SELECT body FROM memory"))[0]?.body ?? null;
+
+  it.each(["/memory body", "/targets"])("%s asks for everything when nothing is set", async (text) => {
+    const bot = createBot();
+
+    await bot.send({ text });
+
+    expect(bot.telegram.lastText).toBe(NO_BODY);
+    expect(bot.estimator.bodyReads).toEqual([]);
+  });
+
+  it("takes the next plain message as the answer", async () => {
+    const bot = createBot();
+    await bot.send({ text: "/memory body" });
+    bot.estimator.willReadBody(body());
+
+    await bot.send({ text: BODY_TEXT });
+
+    expect(bot.estimator.bodyReads).toEqual([BODY_TEXT]);
+    expect(await bodyNote()).toBe(BODY_TEXT);
+    expect(bot.telegram.lastText).toBe(`Saved. Body: ${BODY_TEXT}\n${READY}`);
+    // It was an answer, not a meal.
+    expect(bot.estimator.estimates).toEqual([]);
+    expect(await rowCounts()).toMatchObject({ meals: 0 });
+  });
+
+  it("asks only for what is missing, and adds the answer to the note", async () => {
+    const bot = createBot();
+    await setBody(bot, body({ age: 0, sex: "unknown" }), "178 cm, 74 kg, moderately active");
+    expect(bot.telegram.lastText).toBe(
+      `Saved. Body: 178 cm, 74 kg, moderately active\nFor /targets I still need: age, sex. ${NEXT}`,
+    );
+    bot.estimator.willReadBody(body());
+
+    await bot.send({ text: "31, male" });
+
+    expect(bot.estimator.bodyReads.at(-1)).toBe("178 cm, 74 kg, moderately active; 31, male");
+    expect(await bodyNote()).toBe("178 cm, 74 kg, moderately active; 31, male");
+    expect(bot.telegram.lastText).toBe(
+      `Saved. Body: 178 cm, 74 kg, moderately active; 31, male\n${READY}`,
+    );
+  });
+
+  it("keeps asking until nothing is missing", async () => {
+    const bot = createBot();
+    await bot.send({ text: "/targets" });
+    bot.estimator.willReadBody(body({ age: 0 }), body());
+
+    await bot.send({ text: "178 cm, 74 kg, male, moderately active" });
+    expect(bot.telegram.lastText).toContain(`For /targets I still need: age. ${NEXT}`);
+    await bot.send({ text: "31" });
+
+    expect(bot.telegram.lastText).toContain(READY);
+    expect(bot.estimator.estimates).toEqual([]);
+  });
+
+  it("shows the note and asks for the rest when /memory body is sent with something missing", async () => {
+    const bot = createBot();
+    await setBody(bot, body({ age: 0 }), "178 cm, 74 kg, male, moderately active");
+    await bot.send({ text: "/today" });
+
+    await bot.send({ text: "/memory body" });
+
+    expect(bot.telegram.lastText).toBe(
+      `Body: 178 cm, 74 kg, male, moderately active\nFor /targets I still need: age. ${NEXT}`,
+    );
+  });
+
+  it("only shows the note when nothing is missing", async () => {
+    const bot = createBot();
+    await setBody(bot, body());
+
+    await bot.send({ text: "/memory body" });
+    expect(bot.telegram.lastText).toBe(`Body: ${BODY_TEXT}`);
+    bot.estimator.willReturn({
+      is_meal: true,
+      description: "Apple",
+      items: [{ name: "Apple", grams: 150, calories: 80, protein_g: 0 }],
+      confidence: "high",
+      note: "",
+      source: "",
+    });
+    await bot.send({ text: "an apple" });
+
+    // Not waiting for an answer, so the next message is a meal as usual.
+    expect(bot.estimator.bodyReads).toHaveLength(1);
+    expect(await rowCounts()).toMatchObject({ meals: 1 });
+  });
+
+  it("treats a next message that adds no body detail as an ordinary message", async () => {
+    const bot = createBot();
+    await bot.send({ text: "/memory body" });
+    bot.estimator.willReadBody(nothing);
+    bot.estimator.willReturn({
+      is_meal: true,
+      description: "Apple",
+      items: [{ name: "Apple", grams: 150, calories: 80, protein_g: 0 }],
+      confidence: "high",
+      note: "",
+      source: "",
+    });
+
+    await bot.send({ text: "an apple" });
+
+    expect(await bodyNote()).toBeNull();
+    expect(await rowCounts()).toMatchObject({ meals: 1 });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["a command", { text: "/today" }],
+    ["a photo", { photo: [{ file_id: "p", width: 800, height: 600 }] }],
+  ])("stops waiting after %s", async (_label, next) => {
+    const bot = createBot();
+    await bot.send({ text: "/memory body" });
+    bot.estimator.willReturn({
+      is_meal: true,
+      description: "Soup",
+      items: [{ name: "Soup", grams: 300, calories: 200, protein_g: 8 }],
+      confidence: "medium",
+      note: "",
+      source: "",
+    });
+    await bot.send(next);
+    bot.estimator.willReturn({
+      is_meal: true,
+      description: "Bread",
+      items: [{ name: "Bread", grams: 50, calories: 130, protein_g: 4 }],
+      confidence: "medium",
+      note: "",
+      source: "",
+    });
+
+    await bot.send({ text: "178 cm", date: NOON + 4000 });
+
+    // The later text was handled as a message, not read as body details.
+    expect(bot.estimator.bodyReads).toEqual([]);
+  });
+
+  it("stops waiting after ten minutes", async () => {
+    const bot = createBot();
+    await bot.send({ text: "/memory body" });
+    bot.estimator.willReturn({
+      is_meal: false,
+      description: "",
+      items: [],
+      confidence: "low",
+      note: "",
+      source: "",
+    });
+
+    await bot.send({ text: BODY_TEXT, date: NOON + 601 });
+
+    expect(bot.estimator.bodyReads).toEqual([]);
+    expect(await bodyNote()).toBeNull();
+  });
+
+  it("still accepts the answer at exactly ten minutes", async () => {
+    const bot = createBot();
+    await bot.send({ text: "/memory body" });
+    bot.estimator.willReadBody(body());
+
+    await bot.send({ text: BODY_TEXT, date: NOON + 600 });
+
+    expect(await bodyNote()).toBe(BODY_TEXT);
+  });
+
+  it("falls back to ordinary handling when the answer cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const bot = createBot();
+    await bot.send({ text: "/memory body" });
+    bot.estimator.willReadBody(new EstimateError("timeout"));
+    bot.estimator.willReturn({
+      is_meal: false,
+      description: "",
+      items: [],
+      confidence: "low",
+      note: "",
+      source: "",
+    });
+
+    await bot.send({ text: BODY_TEXT });
+
+    expect(await bodyNote()).toBeNull();
+    expect(bot.estimator.estimates).toHaveLength(1);
+  });
+
+  it("does not take a saved meal's number as an ordinary message while it is waiting", async () => {
+    const bot = createBot();
+    await bot.send({ text: "/targets" });
+    bot.estimator.willReadBody(body({ height_cm: 0, weight_kg: 0, sex: "unknown", activity: "unknown" }));
+
+    await bot.send({ text: "31" });
+
+    expect(bot.estimator.bodyReads).toEqual(["31"]);
+    expect(await bodyNote()).toBe("31");
+  });
+
+  it("replaces the note when it is set outright, even while waiting", async () => {
+    const bot = createBot();
+    await setBody(bot, body({ age: 0 }), "178 cm, 74 kg, male, moderately active");
+    bot.estimator.willReadBody(body());
+
+    await bot.send({ text: `/memory body ${BODY_TEXT}` });
+
+    expect(await bodyNote()).toBe(BODY_TEXT);
   });
 });

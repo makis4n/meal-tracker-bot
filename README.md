@@ -110,7 +110,7 @@ npx wrangler secret put ALLOWED_USER_ID
 | `/memory food my plates are 27 cm` | Set a note: `food`, `place`, `recipes` or `body` (up to 800 characters). `/memory food` shows one, `/memory food clear` removes it |
 | `/weight 74.2` | Log today's weight in kg (20-400). A second entry on the same day replaces the first |
 | `/weight` | Show your latest weight |
-| `/targets` | Suggest daily calorie and protein targets. They are only used if you send the `/goal` it shows |
+| `/targets` | Suggest daily calorie and protein targets. They are only used if you send the `/goal` it shows If details are missing, `/targets` and `/memory body` ask for them, and your next plain message within ten minutes is taken as the answer and added to the body note. |
 | `/id` | Show your Telegram user id |
 | `/help` | List the commands |
 

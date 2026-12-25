@@ -88,7 +88,14 @@ const NO_MEAL_TO_CORRECT =
 const ALREADY_LOGGED = "That one is already logged.";
 const CHECK_REPLY_HINT =
   'To log that meal, send "log it". To check something else, send /check again.';
-const BODY_RESEND = "Send /memory body again with everything in it.";
+// How long the bot waits for the answer to its question about body details.
+const BODY_ANSWER_WINDOW_SECONDS = 10 * 60;
+const BODY_ASK = [
+  "Tell me your height, weight, age, sex, how active you are, and whether you want to lose, maintain or gain weight.",
+  "For example: 178 cm, 74 kg, 31, male, moderately active, losing weight",
+  "Send it as your next message.",
+].join("\n");
+const BODY_READY = "Send /targets for suggested daily targets.";
 const NOTHING_TO_LOG = "There is nothing to log. Use /check first, or describe what you ate.";
 const WHICH_OPTION = "Which one? Send its number.";
 const OPTION_REPLY_HINT = "To log one of these, send its number.";
@@ -149,8 +156,6 @@ const WEIGHT_USAGE = "Usage: /weight 74.2";
 const NO_WEIGHT = "No weight logged. /weight 74.2 logs one.";
 // The days, today included, within which an earlier weight is worth comparing with.
 const WEIGHT_COMPARE_DAYS = 14;
-const NO_BODY =
-  "I need some details first. For example: /memory body 178 cm, 74 kg, 31, male, moderately active, losing weight";
 
 /**
  * Handle one Telegram update.
@@ -185,6 +190,26 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
       recipes: memory?.recipes ?? "",
     }),
   };
+
+  // The bot may have just asked for body details. Whatever comes next ends the waiting, and
+  // if it is a plain message sent soon enough, it is taken as the answer.
+  const askedAt = (await store.getChatSettings(deps.db, chatId))?.awaiting_body_at ?? null;
+  if (askedAt !== null) {
+    await store.setAwaitingBody(deps.db, chatId, null);
+    const waited = message.date - askedAt;
+    const plainText =
+      message.text && !message.text.startsWith("/") && !message.reply_to_message
+        ? message.text
+        : null;
+    if (
+      plainText !== null &&
+      waited >= 0 &&
+      waited <= BODY_ANSWER_WINDOW_SECONDS &&
+      (await answerBody(plainText, memory, message, deps))
+    ) {
+      return;
+    }
+  }
 
   if (message.text?.startsWith("/")) {
     await handleCommand(command, message, deps);
@@ -736,7 +761,8 @@ async function handleCommand(
       const text = afterCommand(afterCommand(message.text ?? ""));
       if (!text) {
         const memory = await store.getMemory(db, chatId);
-        await send(formatMemorySection(section, memory?.[section] ?? null));
+        if (section === "body") await showBody(memory, message, deps);
+        else await send(formatMemorySection(section, memory?.[section] ?? null));
         return;
       }
       // Compared after tidying, because a phone keyboard adds a full stop unasked.
@@ -784,15 +810,12 @@ async function handleCommand(
       const memory = await store.getMemory(db, chatId);
       const body = readStoredBody(memory?.body_json ?? null);
       if (!body) {
-        await send(NO_BODY);
+        await askForBody(BODY_ASK, message, deps);
         return;
       }
       const { suggestion, missing } = await targetsFor(body, chatId, db);
-      await send(
-        suggestion
-          ? formatTargetSuggestion(suggestion)
-          : stillNeeded(missing),
-      );
+      if (suggestion) await send(formatTargetSuggestion(suggestion));
+      else await askForBody(stillNeeded(missing), message, deps);
       return;
     }
     default:
@@ -818,10 +841,74 @@ async function saveBody(text: string, message: TelegramMessage, deps: Deps): Pro
   }
   await store.setMemoryBody(deps.db, chatId, text, JSON.stringify(body));
   const { missing } = await targetsFor(body, chatId, deps.db);
-  await deps.telegram.sendMessage(
-    chatId,
-    missing ? `${saved}\n${stillNeeded(missing)}` : saved,
-  );
+  if (missing) await askForBody(`${saved}\n${stillNeeded(missing)}`, message, deps);
+  else await deps.telegram.sendMessage(chatId, `${saved}\n${BODY_READY}`);
+}
+
+/** Send a question about body details and take the owner's next message as the answer. */
+async function askForBody(text: string, message: TelegramMessage, deps: Deps): Promise<void> {
+  await store.setAwaitingBody(deps.db, message.chat.id, message.date);
+  await deps.telegram.sendMessage(message.chat.id, text);
+}
+
+/** /memory body on its own: show the note, and ask for whatever /targets still lacks. */
+async function showBody(
+  memory: store.MemoryRow | null,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  const chatId = message.chat.id;
+  if (!memory?.body) {
+    await askForBody(BODY_ASK, message, deps);
+    return;
+  }
+  const shown = formatMemorySection("body", memory.body);
+  const body = readStoredBody(memory.body_json);
+  const missing = body ? (await targetsFor(body, chatId, deps.db)).missing : null;
+  if (missing) await askForBody(`${shown}\n${stillNeeded(missing)}`, message, deps);
+  else await deps.telegram.sendMessage(chatId, shown);
+}
+
+/**
+ * Take a plain message as the answer to the bot's question about body details. What it says
+ * is added to the note that is there, and the whole note is read again. Returns false, having
+ * stored nothing, when the message adds no body detail: then it was not an answer, and it is
+ * handled as any other message.
+ */
+async function answerBody(
+  text: string,
+  memory: store.MemoryRow | null,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<boolean> {
+  const chatId = message.chat.id;
+  const before = readStoredBody(memory?.body_json ?? null);
+  const note = memory?.body ? `${memory.body}; ${text}` : text;
+  if (note.length > NOTE_LIMIT) return false;
+  await showTyping(message, deps);
+  let body: Body;
+  try {
+    body = await deps.estimator.readBody(note);
+  } catch (error) {
+    const reason = error instanceof EstimateError ? error.reason : "unexpected";
+    console.error(`Reading the body note failed (${reason})`, error);
+    return false;
+  }
+  const nothing: Body = {
+    height_cm: 0,
+    weight_kg: 0,
+    age: 0,
+    sex: "unknown",
+    activity: "unknown",
+    goal: "unknown",
+  };
+  if (JSON.stringify(body) === JSON.stringify(before ?? nothing)) return false;
+  await store.setMemoryBody(deps.db, chatId, note, JSON.stringify(body));
+  const saved = `Saved. ${formatMemorySection("body", note)}`;
+  const { missing } = await targetsFor(body, chatId, deps.db);
+  if (missing) await askForBody(`${saved}\n${stillNeeded(missing)}`, message, deps);
+  else await deps.telegram.sendMessage(chatId, `${saved}\n${BODY_READY}`);
+  return true;
 }
 
 /** Suggested targets from the body note, with the last logged weight in place of its own. */
@@ -830,8 +917,7 @@ async function targetsFor(body: Body, chatId: number, db: D1Database) {
 }
 
 function stillNeeded(missing: string[]): string {
-  // Setting the body note replaces it, so the owner has to send the whole of it again.
-  return `For /targets I still need: ${missing.join(", ")}. ${BODY_RESEND}`;
+  return `For /targets I still need: ${missing.join(", ")}. Send that as your next message.`;
 }
 
 /**
