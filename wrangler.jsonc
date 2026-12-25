@@ -22,7 +22,7 @@
   "vars": {
     "TIMEZONE": "Europe/Stockholm",
     "SUMMARY_HOUR": "22",
-    "CLAUDE_MODEL": "claude-opus-5-6",
+    "CLAUDE_MODEL": "claude-sonnet-5-6",
     "CLAUDE_EFFORT": "medium",
     // Look up published figures for named brands and restaurants. "off" turns it off.
     "WEB_SEARCH": "on"
