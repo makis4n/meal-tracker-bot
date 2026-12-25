@@ -13,6 +13,8 @@ const ASK_PASSWORD = "This bot is private. Send the password to use it.";
 const WRONG_PASSWORD = "That password isn't right.";
 const TOO_MANY_TRIES = `${WRONG_PASSWORD} Try again in an hour.`;
 const NO_USERS = "Nobody else uses the bot.";
+// Telegram sends these itself or suggests them, so they are never a guess at the password.
+const GREETINGS = ["start", "help"];
 const REMOVE_USAGE = "Usage: /remove 2 removes number 2 in /users.";
 
 /** The part of the help that only the owner sees, as Telegram HTML like the rest of it. */
@@ -52,7 +54,9 @@ export async function handleGuest(
   const now = Math.floor((deps.now ?? Date.now)() / 1000);
   if (!(await store.claimUpdate(db, updateId, now))) return;
 
-  if (parseCommand(text)) {
+  // Any other command is taken as a try, because the password may start with a slash.
+  const command = parseCommand(text);
+  if (command && GREETINGS.includes(command.name)) {
     await telegram.sendMessage(from.id, ASK_PASSWORD);
     return;
   }
@@ -60,26 +64,56 @@ export async function handleGuest(
   const tries = await store.countJoinAttempt(db, from.id, now, TRY_WINDOW_SECONDS);
   if (tries > MAX_TRIES) return;
   if (!(await secretsMatch(tidy(text), password))) {
-    await telegram.sendMessage(from.id, tries === MAX_TRIES ? TOO_MANY_TRIES : WRONG_PASSWORD);
+    // Someone sending a command most likely does not know yet that a password is needed.
+    const answer = command ? ASK_PASSWORD : WRONG_PASSWORD;
+    await telegram.sendMessage(from.id, tries === MAX_TRIES ? TOO_MANY_TRIES : answer);
     return;
   }
 
   const name = displayName(from);
   await store.addMember(db, from.id, name, now);
-  await telegram.sendMessage(from.id, `You're in.\n\n${helpText()}`, { html: true });
+  // The owner is told first, so that a welcome that cannot be sent does not keep it from them.
   if (config.allowedUserId > 0) {
     // They are in whether or not the owner can be told.
     await telegram
-      .sendMessage(config.allowedUserId, `${name} joined with the password. /users lists everyone.`)
+      .sendMessage(
+        config.allowedUserId,
+        `${labelled(name, from.id)} joined with the password. /users lists everyone.`,
+      )
       .catch((error: unknown) => console.error("Telling the owner about a new user failed", error));
   }
+  await sendWelcome(from.id, deps);
 }
 
-function displayName({ id, first_name, username }: NonNullable<TelegramMessage["from"]>): string {
+async function sendWelcome(userId: number, deps: Deps): Promise<void> {
+  await deps.telegram.sendMessage(userId, `You're in.\n\n${helpText()}`, { html: true });
+}
+
+/**
+ * Welcome someone who already has access and sends the password again, as they do when the
+ * first welcome never arrived. Otherwise it would be estimated as a meal.
+ *
+ * @returns False if the message is not the password.
+ */
+export async function welcomeAgain(message: TelegramMessage, deps: Deps): Promise<boolean> {
+  const password = tidy(deps.config.accessPassword);
+  if (!password || !message.text) return false;
+  if (!(await secretsMatch(tidy(message.text), password))) return false;
+  await sendWelcome(message.chat.id, deps);
+  return true;
+}
+
+/** People choose their own names, so only the id tells two of them apart for certain. */
+const labelled = (name: string, userId: number) => `${name}, ID ${userId}`;
+
+const memberLines = (members: store.MemberRow[]) =>
+  members.map((member, i) => `${i + 1}. ${labelled(member.name, member.user_id)}`);
+
+function displayName({ first_name, username }: NonNullable<TelegramMessage["from"]>): string {
   const first = first_name?.replace(/\s+/g, " ").trim();
   const handle = username ? `@${username}` : "";
   if (first && handle) return `${first} (${handle})`;
-  return first || handle || `User ${id}`;
+  return first || handle || "No name";
 }
 
 /**
@@ -104,11 +138,7 @@ export async function handleOwnerCommand(
       await send(
         members.length === 0
           ? `${NO_USERS} ${joining}`
-          : [
-              ...members.map((member, i) => `${i + 1}. ${member.name}`),
-              "",
-              "/remove 1 removes number 1.",
-            ].join("\n"),
+          : [...memberLines(members), "", "/remove 1 removes number 1."].join("\n"),
       );
       return true;
     }
@@ -124,8 +154,14 @@ export async function handleOwnerCommand(
         return true;
       }
       await store.removeMember(db, member.user_id);
+      const remaining = await store.listMembers(db);
+      // The list is shown again, because the people after this one have moved up.
       await send(
-        `Removed ${member.name}. They can rejoin with the password, so change ACCESS_PASSWORD to keep them out.`,
+        [
+          `Removed ${labelled(member.name, member.user_id)}. They can rejoin with the password, so change ACCESS_PASSWORD to keep them out.`,
+          "",
+          ...(remaining.length === 0 ? [NO_USERS] : ["The list is now:", ...memberLines(remaining)]),
+        ].join("\n"),
       );
       return true;
     }

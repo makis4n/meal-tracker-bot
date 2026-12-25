@@ -92,7 +92,7 @@ npx wrangler secret put ACCESS_PASSWORD
 
 You get a message when someone joins. Everyone has their own meals, targets, notes, recipes and daily summary, and nobody sees anyone else's in the bot. As the owner of the database you could read all of it. `TIMEZONE` applies to everyone.
 
-Case and spaces around the password do not matter. After five wrong tries a person has to wait an hour. `/users` lists who is in and `/remove 2` removes number 2; what they logged is kept. Changing the password does not affect people who are already in, but keeps a removed person from rejoining. To let nobody new in, delete it with `npx wrangler secret delete ACCESS_PASSWORD`. Without a password the bot does not answer strangers, except to `/id`.
+Case and spaces around the password do not matter. After five wrong tries a person has to wait an hour. `/users` lists who is in, with their Telegram IDs because two people can have the same name; a friend can see their own with `/id`. `/remove 2` removes number 2 and shows the new list, since later people move up; what the person logged is kept. Changing the password does not affect people who are already in, but keeps a removed person from rejoining. To let nobody new in, delete it with `npx wrangler secret delete ACCESS_PASSWORD`. Without a password the bot does not answer strangers, except to `/id`.
 
 There is no limit on how much a friend can use. Set a monthly spend limit in the Claude Console if you want a ceiling.
 
@@ -134,7 +134,7 @@ There is no limit on how much a friend can use. Set a monthly spend limit in the
 | `/weight` | Show your latest weight |
 | `/targets` | Suggest daily calorie and protein targets. They are only used if you send the `/goal` it shows. If details are missing, `/targets` and `/memory body` ask for them, and your next plain message within ten minutes is taken as the answer and added to the body note. |
 | `/users` | Owner only: list the friends who can use the bot |
-| `/remove 2` | Owner only: remove number 2 in `/users` |
+| `/remove 2` | Owner only: remove number 2 in `/users`. The reply shows the new list |
 | `/id` | Show your Telegram user id |
 | `/help` | List the commands |
 

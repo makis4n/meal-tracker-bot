@@ -1,4 +1,4 @@
-import { handleGuest, handleOwnerCommand, isOwner, OWNER_HELP } from "./access";
+import { handleGuest, handleOwnerCommand, isOwner, OWNER_HELP, welcomeAgain } from "./access";
 import { readAside, type CheckPayload, type SuggestPayload } from "./aside";
 import { readStoredBody, type Body } from "./body";
 import {
@@ -180,6 +180,7 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
     return;
   }
   if (!(await store.claimUpdate(deps.db, update.update_id, Math.floor(Date.now() / 1000)))) return;
+  if (await welcomeAgain(message, deps)) return;
 
   // Everything below asks the model through an estimator that carries the owner's notes.
   const memory = await store.getMemory(deps.db, chatId);

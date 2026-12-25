@@ -121,8 +121,8 @@ describe("webhook", () => {
 
     expect(await rows("SELECT user_id FROM members")).toEqual([{ user_id: STRANGER }]);
     expect(calls.map((call) => (call.body as { chat_id: number }).chat_id)).toEqual([
-      STRANGER,
       OWNER,
+      STRANGER,
     ]);
   });
 

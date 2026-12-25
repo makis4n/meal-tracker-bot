@@ -28,7 +28,7 @@ function createOpenBot(password = PASSWORD) {
 const members = () => rows("SELECT user_id, name FROM members ORDER BY user_id");
 
 describe("joining with the password", () => {
-  it.each(["/start", "/help", "/today"])("asks for the password on %s", async (text) => {
+  it.each(["/start", "/help", "/start now", "/today"])("asks for the password on %s", async (text) => {
     const { send, sentTo } = createOpenBot();
 
     await send({ ...friend, text });
@@ -46,9 +46,9 @@ describe("joining with the password", () => {
     expect(sentTo(FRIEND)).toHaveLength(1);
     expect(sentTo(FRIEND)[0]).toMatch(/^You're in\.\n\n<b>Log a meal<\/b>/);
     expect(sentTo(FRIEND)[0]).not.toContain("/users");
-    expect(telegram.sent[0]?.html).toBe(true);
+    expect(telegram.sent.find((m) => m.chatId === FRIEND)?.html).toBe(true);
     expect(sentTo(OWNER)).toEqual([
-      "Anna (@anna_k) joined with the password. /users lists everyone.",
+      "Anna (@anna_k), ID 777 joined with the password. /users lists everyone.",
     ]);
   });
 
@@ -63,7 +63,7 @@ describe("joining with the password", () => {
   it.each([
     ["a first name only", from(FRIEND, "Anna"), "Anna"],
     ["a username only", from(FRIEND, undefined, "anna_k"), "@anna_k"],
-    ["no name", from(FRIEND), "User 777"],
+    ["no name", from(FRIEND), "No name"],
     ["line breaks in the name", from(FRIEND, "An\nna"), "An na"],
   ])("names someone with %s", async (_label, who, name) => {
     const { send } = createOpenBot();
@@ -85,6 +85,46 @@ describe("joining with the password", () => {
     await send({ ...friend, text: PASSWORD });
 
     expect(await members()).toHaveLength(1);
+  });
+
+  it("tells the owner even when the friend's welcome cannot be sent, and welcomes them later", async () => {
+    const { send, sentTo, telegram, estimator } = createOpenBot();
+    const original = telegram.sendMessage.bind(telegram);
+    telegram.sendMessage = async (chatId, ...rest) => {
+      if (chatId === FRIEND) throw new Error("too many requests");
+      return original(chatId, ...rest);
+    };
+    await expect(send({ ...friend, text: PASSWORD })).rejects.toThrow("too many requests");
+    expect(await members()).toHaveLength(1);
+    expect(sentTo(OWNER)).toHaveLength(1);
+
+    telegram.sendMessage = original;
+    await send({ ...friend, text: PASSWORD });
+
+    expect(sentTo(FRIEND)).toHaveLength(1);
+    expect(sentTo(FRIEND)[0]).toMatch(/^You're in\./);
+    expect(sentTo(OWNER)).toHaveLength(1);
+    expect(estimator.estimates).toEqual([]);
+  });
+
+  it.each(["/kimchi-42", "//kimchi", "/today"])("accepts %s as the password", async (password) => {
+    const { send, sentTo } = createOpenBot(password);
+
+    await send({ ...friend, text: "/start" });
+    expect(sentTo(FRIEND)).toEqual([ASK]);
+    await send({ ...friend, text: password });
+
+    expect(await members()).toHaveLength(1);
+  });
+
+  it("counts other commands as tries, so a password with a slash cannot be guessed freely", async () => {
+    const { send, sentTo } = createOpenBot("/kimchi-42");
+
+    for (let i = 0; i < 5; i++) await send({ ...friend, text: `/guess${i}` });
+    await send({ ...friend, text: "/kimchi-42" });
+
+    expect(sentTo(FRIEND)).toHaveLength(5);
+    expect(await members()).toEqual([]);
   });
 
   it("does not let in a wrong password, or use the model for it", async () => {
@@ -249,16 +289,36 @@ describe("the owner's commands", () => {
     await send({ ...friend, text: "soup" });
 
     await send({ text: "/users" });
-    expect(telegram.lastText).toBe("1. Bo\n2. Anna\n\n/remove 1 removes number 1.");
+    expect(telegram.lastText).toBe("1. Bo, ID 888\n2. Anna, ID 777\n\n/remove 1 removes number 1.");
     await send({ text: "/remove 2" });
     expect(telegram.lastText).toBe(
-      "Removed Anna. They can rejoin with the password, so change ACCESS_PASSWORD to keep them out.",
+      "Removed Anna, ID 777. They can rejoin with the password, so change ACCESS_PASSWORD to keep them out.\n\nThe list is now:\n1. Bo, ID 888",
     );
     await send({ ...friend, text: "/today" });
 
     expect(await members()).toEqual([{ user_id: 888, name: "Bo" }]);
     expect(sentTo(FRIEND).at(-1)).toBe(ASK);
     expect(await meals()).toHaveLength(1);
+  });
+
+  it("/remove says so when nobody is left", async () => {
+    const { send, telegram } = createOpenBot();
+    await addMember(env.DB, FRIEND, "Anna", 0);
+
+    await send({ text: "/remove 1" });
+
+    expect(telegram.lastText).toMatch(/\n\nNobody else uses the bot\.$/);
+  });
+
+  it("tells apart two people with the same name", async () => {
+    const { send, sentTo } = createOpenBot();
+
+    await send({ ...friend, text: PASSWORD });
+    await send({ ...from(888, "Anna (@anna_k)"), text: PASSWORD });
+    await send({ text: "/users" });
+
+    expect(new Set(sentTo(OWNER).slice(0, 2)).size).toBe(2);
+    expect(sentTo(OWNER).at(-1)).toContain("1. Anna (@anna_k), ID 777\n2. Anna (@anna_k), ID 888");
   });
 
   it.each([
