@@ -295,7 +295,7 @@ describe("/week", () => {
 
 describe("/summary", () => {
   const USAGE =
-    "Usage: /summary 2030 sets the time (24-hour clock). /summary alone turns it off or on.";
+    "Usage: /summary 2300 sets the time (24-hour clock). /summary alone turns it off or on.";
   const settings = () =>
     rows("SELECT summary_minutes, summary_enabled, last_summary_date FROM chat_settings");
 
@@ -815,7 +815,7 @@ describe("other commands", () => {
     "/meals",
     "/forget breakfast",
     "/goal 1950 150",
-    "/summary 2030",
+    "/summary 2300",
     "/summary",
   ])("lists %s in the help text", async (usage) => {
     const { send, telegram } = createBot();

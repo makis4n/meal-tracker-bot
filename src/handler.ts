@@ -72,7 +72,7 @@ const DOCUMENT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gi
 // A message sent this soon after a meal may be a correction of it, even without a reply.
 const FOLLOW_UP_WINDOW_SECONDS = 60 * 60;
 const SUMMARY_USAGE =
-  "Usage: /summary 2030 sets the time (24-hour clock). /summary alone turns it off or on.";
+  "Usage: /summary 2300 sets the time (24-hour clock). /summary alone turns it off or on.";
 const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
 const SAVE_USAGE =
   "Usage: /save <name> (up to 40 characters, not just a number), as a reply to an estimate or a recipe, or right after one.";
@@ -105,7 +105,7 @@ const ADJUST_ONLY_WITHIN_MS = 30_000;
 const PLAN_USAGE =
   "Usage: /plan 3 sets how many main meals you eat a day (1 to 8). /plan alone shows your plan.";
 const DAILY_USAGE =
-  "Usage: /daily shake, or its number, marks or unmarks a saved meal you have every day.";
+  "Usage: /daily protein, or its number, marks or unmarks a saved meal you have every day.";
 // Main meals in a day for a chat that has not set a number with /plan.
 const DEFAULT_MAIN_MEALS = 3;
 

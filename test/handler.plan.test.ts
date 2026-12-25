@@ -16,11 +16,11 @@ import {
 const PLAN_USAGE =
   "Usage: /plan 3 sets how many main meals you eat a day (1 to 8). /plan alone shows your plan.";
 const DAILY_USAGE =
-  "Usage: /daily shake, or its number, marks or unmarks a saved meal you have every day.";
+  "Usage: /daily protein, or its number, marks or unmarks a saved meal you have every day.";
 const DAILY_HINT =
-  "/daily shake, or its number, marks or unmarks a saved meal you have every day.";
+  "/daily protein, or its number, marks or unmarks a saved meal you have every day.";
 const PLAN_HINT =
-  "/plan 4 changes the number of meals. /daily shake marks a saved meal you have every day.";
+  "/plan 4 changes the number of meals. /daily protein marks a saved meal you have every day.";
 const NOTHING_DAILY = "Nothing is marked as daily.";
 const COVERED = "Your daily items already cover your calorie target, so there is no aim per meal.";
 const NO_TARGETS = "No targets set, so there is no aim per meal. /goal 1950 150 sets them.";
@@ -483,7 +483,7 @@ describe("plan commands from others", () => {
 });
 
 describe("plan commands in the help text", () => {
-  it.each(["/plan 3", "/daily shake"])("lists %s", async (usage) => {
+  it.each(["/plan 3", "/daily protein"])("lists %s", async (usage) => {
     const { send, telegram } = createBot();
 
     await send({ text: "/help" });

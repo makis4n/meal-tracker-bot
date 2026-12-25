@@ -102,9 +102,9 @@ npx wrangler secret put ALLOWED_USER_ID
 | `/plan` | Show your number of main meals, what you have every day, and what each main meal aims for |
 | `/plan 3` | Set how many main meals you eat a day (1 to 8) |
 | `/daily` | List the saved meals you have every day |
-| `/daily shake` or `/daily 2` | Mark or unmark a saved meal, by name or number, as one you have every day. It is not logged by this; send its name or number when you have it |
+| `/daily protein` or `/daily 2` | Mark or unmark a saved meal, by name or number, as one you have every day. It is not logged by this; send its name or number when you have it |
 | `/summary` | Turn the daily summary off or on. The reply says which, and the time when it is on |
-| `/summary 2030` | Set its time (24-hour clock, in `TIMEZONE`) and turn it on. The colon is optional: `20`, `730`, `2030` and `20:30` all work. A time that has already passed today starts tomorrow |
+| `/summary 2300` | Set its time (24-hour clock, in `TIMEZONE`) and turn it on. The colon is optional: `20`, `730`, `2030` and `20:30` all work. A time that has already passed today starts tomorrow |
 | `/id` | Show your Telegram user id |
 | `/help` | List the commands |
 

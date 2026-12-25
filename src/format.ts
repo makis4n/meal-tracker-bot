@@ -353,7 +353,7 @@ export function formatPlan(mainMeals: number, daily: DailyMeal[], result: MealAi
     dailyLine(daily),
     aimLine,
     "",
-    "/plan 4 changes the number of meals. /daily shake marks a saved meal you have every day.",
+    "/plan 4 changes the number of meals. /daily protein marks a saved meal you have every day.",
   ].join("\n");
 }
 
@@ -367,7 +367,7 @@ export function formatDailyMeals(daily: DailyMeal[]): string {
   return [
     dailyLine(daily),
     "",
-    "/daily shake, or its number, marks or unmarks a saved meal you have every day.",
+    "/daily protein, or its number, marks or unmarks a saved meal you have every day.",
   ].join("\n");
 }
 
@@ -448,8 +448,8 @@ export function helpText(): string {
     "<b>Settings</b>",
     "/goal 1950 150 - set daily calorie and protein targets",
     "/plan 3 - set how many main meals you eat a day",
-    "/daily shake - count a saved meal as something you have every day",
-    "/summary 2030 - set the time of the daily summary",
+    "/daily protein - count a saved meal as something you have every day",
+    "/summary 2300 - set the time of the daily summary",
     "/summary - turn the summary off or on",
   ].join("\n");
 }
