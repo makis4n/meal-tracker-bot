@@ -98,3 +98,17 @@ describe("0009_meal_source", () => {
     ]);
   });
 });
+
+describe("0011_asides", () => {
+  it("adds an empty table for checks and suggestions", async () => {
+    const split = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0011_"));
+    expect(split).toBeGreaterThan(0);
+    await reset();
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split));
+    await expect(rows("SELECT * FROM asides")).rejects.toThrow(/no such table/);
+
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+    expect(await rows("SELECT * FROM asides")).toEqual([]);
+  });
+});

@@ -9,6 +9,7 @@ import {
   NOTHING_STORED,
   OWNER,
   rowCounts,
+  rows,
   STRANGER,
 } from "./helpers";
 
@@ -98,7 +99,7 @@ describe("/suggest", () => {
         "2. Chicken salad: ~450 kcal, ~38 g protein. Most protein for the calories.",
         "",
         "~ marks an estimate; the others are published figures.",
-        "Send what you order to log it.",
+        "Reply with a number to log that one.",
       ].join("\n"),
     );
   });
@@ -180,13 +181,17 @@ describe("after a /suggest", () => {
     ["a menu", menu],
     ["no menu", { ...menu, found: false, options: [] }],
     ["a failure", new EstimateError("timeout")],
-  ])("has stored nothing after %s, and logs the next message as usual", async (_label, result) => {
+  ])("has logged nothing after %s, and logs the next message as usual", async (label, result) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { send, estimator } = createBot();
     estimator.willSuggest(result);
     await send({ text: "/suggest bastard burgers" });
 
-    expect(await rowCounts()).toEqual({ ...NOTHING_STORED, processed_updates: 1 });
+    // Always one entry: the options when there is a menu, otherwise an empty marker.
+    expect(await rowCounts()).toEqual({ ...NOTHING_STORED, processed_updates: 1, asides: 1 });
+    expect((await rows<{ payload_json: string }>("SELECT payload_json FROM asides"))[0]!.payload_json === "null").toBe(
+      label !== "a menu",
+    );
 
     estimator.willReturn(estimateOf("Chicken salad", 450, 38));
     await send({ text: "chicken salad" });

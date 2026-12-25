@@ -39,3 +39,45 @@ export function parseMealNumber(text: string): number | null {
   if (!/^\d{1,4}$/.test(digits)) return null;
   return Number(digits) || null;
 }
+
+/**
+ * Reduce a short typed phrase to what it says, ignoring case, surrounding quotes and closing
+ * punctuation.
+ *
+ * @param text Text as typed.
+ * @returns The bare phrase.
+ */
+export function normalisePhrase(text: string): string {
+  // Phone keyboards add a full stop unasked.
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/^["'“”‘’]+|["'“”‘’.!?]+$/g, "")
+    .trim();
+}
+
+// Texts that log what /check just showed.
+const LOG_REQUESTS = ["log", "log it", "log this", "log that", "add it", "ate it", "i ate it"];
+
+/**
+ * Whether a message asks to log what was just shown.
+ *
+ * @param text Text as typed.
+ * @returns True for "log it" and the like.
+ */
+export function isLogRequest(text: string): boolean {
+  return LOG_REQUESTS.includes(normalisePhrase(text));
+}
+
+/**
+ * Parse the choice of a suggested option: "2", "log 2", "log option 2" or "option 2".
+ *
+ * @param text Text as typed.
+ * @param bareNumber Whether a number on its own counts as a choice.
+ * @returns The option's number, 1 to 9, or null if the text chooses none.
+ */
+export function parseOptionChoice(text: string, bareNumber = true): number | null {
+  const match = /^(log option |log |option )?([1-9])$/.exec(normalisePhrase(text));
+  if (!match || (!match[1] && !bareNumber)) return null;
+  return Number(match[2]);
+}

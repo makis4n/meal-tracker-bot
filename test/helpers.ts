@@ -272,6 +272,7 @@ export async function rowCounts() {
     "saved_meals",
     "recipes",
     "recipe_messages",
+    "asides",
   ];
   for (const table of tables) {
     const [row] = await rows<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`);
@@ -288,4 +289,5 @@ export const NOTHING_STORED = {
   saved_meals: 0,
   recipes: 0,
   recipe_messages: 0,
+  asides: 0,
 };

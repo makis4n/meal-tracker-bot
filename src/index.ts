@@ -3,6 +3,7 @@ import {
   getTargets,
   markSummaryHandled,
   mealsForDate,
+  pruneAsides,
   pruneProcessedUpdates,
   totalsForDate,
 } from "./db";
@@ -13,7 +14,7 @@ import { handleUpdate, type Deps } from "./handler";
 import { createTelegramApi, type TelegramUpdate } from "./telegram";
 import { localDate, localMinutes } from "./time";
 
-const UPDATE_RETENTION_SECONDS = 7 * 24 * 60 * 60;
+const RETENTION_SECONDS = 7 * 24 * 60 * 60;
 const FALLBACK_SUMMARY_HOUR = 22;
 // A summary whose minute was missed is still sent this long after its time. Beyond that
 // (a long outage, or the first run after a deploy) the day is skipped, not sent late.
@@ -131,10 +132,9 @@ export default {
     // Runs every 5 minutes. The summary goes out on the first run at or after its time.
     const now = new Date(controller.scheduledTime);
     if (now.getUTCMinutes() === 0) {
-      await pruneProcessedUpdates(
-        env.DB,
-        Math.floor(now.getTime() / 1000) - UPDATE_RETENTION_SECONDS,
-      );
+      const olderThan = Math.floor(now.getTime() / 1000) - RETENTION_SECONDS;
+      await pruneProcessedUpdates(env.DB, olderThan);
+      await pruneAsides(env.DB, olderThan);
     }
     await sendDailySummary(env, now);
   },

@@ -1,4 +1,12 @@
-import { normaliseMealName, parseCommand, parseMealNumber } from "./commands";
+import { readAside, type CheckPayload, type SuggestPayload } from "./aside";
+import {
+  isLogRequest,
+  normaliseMealName,
+  normalisePhrase,
+  parseCommand,
+  parseMealNumber,
+  parseOptionChoice,
+} from "./commands";
 import * as store from "./db";
 import { EstimateError, sourceUrl, type Estimator, type MealEstimate } from "./estimate";
 import {
@@ -18,6 +26,7 @@ import {
   formatTotalsLine,
   formatWeek,
   helpText,
+  shownOptions,
 } from "./format";
 import {
   AIM_TOLERANCE,
@@ -61,6 +70,12 @@ const ESTIMATE_FAILED =
 const CORRECTION_FAILED = "Couldn't apply that correction. Reply again to retry.";
 const NO_MEAL_TO_CORRECT =
   "That message isn't tied to a logged meal. To log something new, send it without replying.";
+const ALREADY_LOGGED = "That one is already logged.";
+const CHECK_REPLY_HINT =
+  'To log that meal, reply "log it". To check something else, send /check again.';
+const NOTHING_TO_LOG = "There is nothing to log. Use /check first, or describe what you ate.";
+const WHICH_OPTION = "Which one? Reply with its number.";
+const OPTION_REPLY_HINT = "To log one of these, reply with its number.";
 const UNREADABLE_FILE = "I can't read that file. Send it as a photo instead.";
 const CHECK_USAGE = "Usage: /check mcspicy meal upsize, or send a photo with /check as its caption.";
 const SUGGEST_USAGE = "Usage: /suggest mcdonalds";
@@ -158,6 +173,9 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
         await logSaved(saved, message.text, message, deps);
         return;
       }
+      // "log it" is an instruction, never food: it must not reach the model as a possible
+      // correction of the last meal.
+      if (await logFromAside(message.text, message, deps)) return;
       const recent = await store.getLatestMeal(deps.db, chatId);
       const age = recent ? message.date - recent.logged_at : -1;
       // After a recipe, a message such as "make it 6 portions" is about the recipe. Offering it
@@ -172,11 +190,11 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
       // After /check or /suggest, the next message is about that ("without fries", or what
       // was ordered). Offering it as a correction of the meal logged before could alter that
       // meal, so it is estimated as a new one, which says so itself when it is not a meal.
-      const aside = (await store.getChatSettings(deps.db, chatId))?.last_aside_at ?? null;
-      const asideAge = aside === null ? -1 : message.date - aside;
+      const asideAt = (await store.getChatSettings(deps.db, chatId))?.last_aside_at ?? null;
+      const asideAge = asideAt === null ? -1 : message.date - asideAt;
       // Storing a meal or a recipe clears the marker, so no comparison with them is needed.
       const afterAside =
-        aside !== null && asideAge >= 0 && asideAge <= FOLLOW_UP_WINDOW_SECONDS;
+        asideAt !== null && asideAge >= 0 && asideAge <= FOLLOW_UP_WINDOW_SECONDS;
       if (afterAside) {
         await logText(message.text, message, deps);
       } else if (recipe && afterRecipe) {
@@ -197,18 +215,131 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
     // A reply is meant as a correction. Logging it as a new meal when its target is gone
     // (undone, or never a meal) would add a meal the owner did not eat.
     if (meal) {
-      await correctMeal(meal, message.text, message, deps);
+      // "log it" on a meal that is logged is not a correction to send to the model.
+      if (isLogRequest(message.text)) await reply(message, ALREADY_LOGGED, deps);
+      else await correctMeal(meal, message.text, message, deps);
     } else {
       const recipe = await store.findRecipeByMessage(
         deps.db,
         chatId,
         message.reply_to_message.message_id,
       );
-      if (!recipe) await reply(message, NO_MEAL_TO_CORRECT, deps);
+      if (!recipe) await replyWithoutTarget(message.reply_to_message.message_id, message, deps);
       else if (asksForFullRecipe(message.text)) await resendRecipe(recipe, message, deps);
       else await changeRecipe(recipe, message.text, message, deps);
     }
   }
+}
+
+/**
+ * Handle a text reply to a message that is neither a meal's nor a recipe's: it can only log
+ * from a /check or /suggest.
+ */
+async function replyWithoutTarget(
+  targetId: number,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  const row = await store.findAsideByMessage(deps.db, message.chat.id, targetId);
+  const aside = row && readAside(row);
+  const text = message.text ?? "";
+  if (!row || !aside) {
+    // The bot's own "Which one?" and similar answers are not tied to anything, so a number
+    // or "log it" replied to them goes to what was last checked or suggested.
+    if (!(await logFromAside(text, message, deps, true))) {
+      await reply(message, NO_MEAL_TO_CORRECT, deps);
+    }
+  } else if (aside.kind === "check") {
+    if (isLogRequest(text)) await logCheck(row, aside, message, deps);
+    else await reply(message, CHECK_REPLY_HINT, deps);
+  } else {
+    const choice = parseOptionChoice(text);
+    if (choice !== null) await logOption(aside, choice, message, deps);
+    else await reply(message, isLogRequest(text) ? WHICH_OPTION : OPTION_REPLY_HINT, deps);
+  }
+}
+
+/**
+ * Handle a message that asks to log what the last /check or /suggest showed: "log it", or
+ * "log 2" for a suggested option. Returns false, having done nothing, for any other text.
+ * It goes by the last check or suggestion of the past hour, whether or not a meal was logged
+ * since, so a second "log it" is told that it is already logged.
+ */
+async function logFromAside(
+  text: string,
+  message: TelegramMessage,
+  deps: Deps,
+  // A number on its own means a saved meal in a plain message, and an option in a reply.
+  bareNumber = false,
+): Promise<boolean> {
+  const choice = parseOptionChoice(text, bareNumber);
+  const asksToLog = isLogRequest(text);
+  if (choice === null && !asksToLog) return false;
+  // A /check or /suggest that showed nothing leaves an empty row (see keepNothing), so the
+  // latest row is always the last command, and "log it" cannot reach back past a failure.
+  const row = await store.getLatestAside(deps.db, message.chat.id);
+  const age = row ? message.date - row.created_at : -1;
+  const aside = row && age >= 0 && age <= FOLLOW_UP_WINDOW_SECONDS ? readAside(row) : null;
+  if (!row || !aside) {
+    // Without something to log, "log 2" is ordinary text; "log it" is still not food.
+    if (!asksToLog) return false;
+    await reply(message, NOTHING_TO_LOG, deps);
+  } else if (aside.kind === "check") {
+    if (!asksToLog) return false;
+    await logCheck(row, aside, message, deps);
+  } else if (choice !== null) {
+    await logOption(aside, choice, message, deps);
+  } else {
+    await reply(message, WHICH_OPTION, deps);
+  }
+  return true;
+}
+
+/** Log a checked meal with the numbers that were shown, once. */
+async function logCheck(
+  row: store.AsideRow,
+  { estimate, source, user_text }: CheckPayload,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  if (row.meal_id !== null) {
+    await reply(message, ALREADY_LOGGED, deps);
+    return;
+  }
+  // Marked as soon as the meal is stored, so a reply that fails to send cannot lead to a
+  // second copy.
+  await logMeal(estimate, source, user_text, message, deps, NOT_A_MEAL, (mealId) =>
+    store.markAsideLogged(deps.db, row.id, mealId),
+  );
+}
+
+/** Log one of the suggested options, by its number in the answer. */
+async function logOption(
+  { restaurant, options }: SuggestPayload,
+  choice: number,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  const option = options[choice - 1];
+  if (!option) {
+    const offered =
+      options.length === 1
+        ? "The only option is 1."
+        : `Reply with a number from 1 to ${options.length}.`;
+    await reply(message, `There is no option ${choice}. ${offered}`, deps);
+    return;
+  }
+  const { name, calories, protein_g, estimated } = option;
+  const estimate: MealEstimate = {
+    is_meal: true,
+    description: name,
+    // A menu gives no weight.
+    items: [{ name, grams: 0, calories, protein_g }],
+    confidence: estimated ? "low" : "high",
+    note: `From ${restaurant}.${estimated ? " Estimated figures." : ""}`,
+    source: "",
+  };
+  await logMeal(estimate, "text", message.text ?? null, message, deps);
 }
 
 /** Handle a photo or file whose caption is a command. Only /check works that way. */
@@ -450,7 +581,9 @@ async function handleCommand(
         await send(CHECK_USAGE);
         return;
       }
-      await checkMeal(message, deps, () => deps.estimator.estimate({ text }));
+      await checkMeal(message, deps, { source: "text", user_text: text }, () =>
+        deps.estimator.estimate({ text }),
+      );
       return;
     }
     case "suggest": {
@@ -573,23 +706,27 @@ async function checkPhoto(
   message: TelegramMessage,
   deps: Deps,
 ): Promise<void> {
-  await checkMeal(message, deps, async () => {
+  await checkMeal(message, deps, { source: "photo", user_text: text || null }, async () => {
     const image = await downloadImage(fileId, deps);
     return deps.estimator.estimate(text ? { image, text } : { image });
   });
 }
 
-/** Reply with a meal's numbers and what today would come to with it, storing nothing. */
+/**
+ * Reply with a meal's numbers and what today would come to with it. No meal is logged; the
+ * estimate is kept with `logAs` so that it can be.
+ */
 async function checkMeal(
   message: TelegramMessage,
   deps: Deps,
+  logAs: Pick<CheckPayload, "source" | "user_text">,
   run: () => Promise<MealEstimate>,
 ): Promise<void> {
   await store.markAside(deps.db, message.chat.id, message.date);
   const estimate = await tryEstimate(message, deps, run);
-  if (!estimate) return;
-  if (!estimate.is_meal) {
-    await reply(message, NOT_A_MEAL, deps);
+  if (!estimate?.is_meal) {
+    await keepNothing("check", message, deps);
+    if (estimate) await reply(message, NOT_A_MEAL, deps);
     return;
   }
   const chatId = message.chat.id;
@@ -601,7 +738,8 @@ async function checkMeal(
     totals: { calories: logged.calories + calories, protein_g: logged.protein_g + protein_g },
     targets: await store.getTargets(deps.db, chatId),
   });
-  await reply(message, text, deps);
+  const sent = await reply(message, text, deps);
+  await keepAside("check", { estimate, ...logAs }, sent.message_id, message, deps);
 }
 
 /** Reply with what to order at a restaurant, fitted to what a meal should come to now. */
@@ -622,6 +760,7 @@ async function suggestOrder(
   try {
     suggestions = await deps.estimator.suggest({ restaurant, budget });
   } catch (error) {
+    await keepNothing("suggest", message, deps);
     const reason = error instanceof EstimateError ? error.reason : "unexpected";
     if (reason === "search_off") {
       await reply(message, SEARCH_OFF, deps);
@@ -632,10 +771,58 @@ async function suggestOrder(
     return;
   }
   if (!suggestions.found || suggestions.options.length === 0) {
+    await keepNothing("suggest", message, deps);
     await reply(message, [NO_MENU, suggestions.note].filter(Boolean).join(" "), deps);
     return;
   }
-  await reply(message, formatSuggestions({ suggestions, budget }), deps);
+  const sent = await reply(message, formatSuggestions({ suggestions, budget }), deps);
+  const shown: SuggestPayload = {
+    restaurant: suggestions.restaurant,
+    options: shownOptions(suggestions).map(({ name, calories, protein_g, estimated }) => ({
+      name,
+      calories,
+      protein_g,
+      estimated,
+    })),
+  };
+  await keepAside("suggest", shown, sent.message_id, message, deps);
+}
+
+/** Store what a /check or /suggest showed, once the answer's message id is known. */
+async function keepAside(
+  kind: store.AsideRow["kind"],
+  payload: CheckPayload | SuggestPayload,
+  answerId: number,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  await store.insertAside(deps.db, {
+    chat_id: message.chat.id,
+    request_message_id: message.message_id,
+    reply_message_id: answerId,
+    created_at: message.date,
+    kind,
+    payload_json: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Record that a /check or /suggest showed nothing that can be logged. The row has no readable
+ * payload; it exists so that the command before it stops being "the last one".
+ */
+async function keepNothing(
+  kind: store.AsideRow["kind"],
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  await store.insertAside(deps.db, {
+    chat_id: message.chat.id,
+    request_message_id: message.message_id,
+    reply_message_id: message.message_id,
+    created_at: message.date,
+    kind,
+    payload_json: "null",
+  });
 }
 
 /** Log a saved meal again. Its stored values are used as they are, without the model. */
@@ -801,14 +988,8 @@ async function changeRecipe(
 }
 
 function asksForFullRecipe(text: string): boolean {
-  // Quotes and closing punctuation are ignored: phone keyboards add a full stop unasked, and
-  // a miss here becomes a model call that stores "full recipe." as a change.
-  const wanted = text
-    .trim()
-    .toLowerCase()
-    .replace(/^["'“”‘’]+|["'“”‘’.!?]+$/g, "")
-    .trim();
-  return FULL_RECIPE_REQUESTS.includes(wanted);
+  // Quotes and closing punctuation are ignored, because a miss here becomes a model call that stores "full recipe." as a change.
+  return FULL_RECIPE_REQUESTS.includes(normalisePhrase(text));
 }
 
 /** The swaps offered in the last short answer of a recipe's history, if that is how it ends. */
@@ -1038,6 +1219,7 @@ async function logMeal(
   message: TelegramMessage,
   deps: Deps,
   notAMeal = NOT_A_MEAL,
+  onStored?: (mealId: number) => Promise<void>,
 ): Promise<void> {
   if (!estimate.is_meal) {
     await reply(message, notAMeal, deps);
@@ -1054,6 +1236,7 @@ async function logMeal(
     source,
     user_text: userText,
   });
+  await onStored?.(mealId);
   await replyWithEstimate(mealId, estimate, values, date, message, deps);
 }
 

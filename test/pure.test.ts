@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { normaliseMealName, parseCommand, parseMealNumber } from "../src/commands";
+import {
+  isLogRequest,
+  normaliseMealName,
+  parseCommand,
+  parseMealNumber,
+  parseOptionChoice,
+} from "../src/commands";
 import {
   formatCheckReply,
   formatEstimateReply,
@@ -115,6 +121,48 @@ describe("parseMealNumber", () => {
   });
 });
 
+describe("isLogRequest", () => {
+  it.each(["log", "log it", " Log it. ", "log this", "log that", "add it", "ate it", "I ate it!", '"log it"'])(
+    "accepts %j",
+    (text) => {
+      expect(isLogRequest(text)).toBe(true);
+    },
+  );
+
+  it.each(["", "log it please", "yes", "logs", "log 2", "2"])("rejects %j", (text) => {
+    expect(isLogRequest(text)).toBe(false);
+  });
+});
+
+describe("parseOptionChoice", () => {
+  it.each([
+    ["log 2", 2],
+    ["Log option 2", 2],
+    ["option 2.", 2],
+    ['"log 9"', 9],
+  ])("reads %j as %i with or without bare numbers", (text, number) => {
+    expect(parseOptionChoice(text)).toBe(number);
+    expect(parseOptionChoice(text, false)).toBe(number);
+  });
+
+  it.each([
+    ["1", 1],
+    ["2", 2],
+    ["2.", 2],
+  ])("reads a bare %j only when bare numbers count", (text, number) => {
+    expect(parseOptionChoice(text)).toBe(number);
+    expect(parseOptionChoice(text, false)).toBeNull();
+  });
+
+  it.each(["", "0", "10", "log 0", "log 10", "log", "option", "2 please", "log it"])(
+    "finds no choice in %j",
+    (text) => {
+      expect(parseOptionChoice(text)).toBeNull();
+      expect(parseOptionChoice(text, false)).toBeNull();
+    },
+  );
+});
+
 describe("sourceUrl", () => {
   /** An https address of exactly `length` characters. */
   const ofLength = (length: number) => "https://example.com/".padEnd(length, "a");
@@ -210,6 +258,31 @@ describe("formatEstimateReply", () => {
     expect(text).toContain("• Item 11,");
     expect(text).not.toContain("• Item 12,");
     expect(text).toContain("\n…and 2 more\n");
+  });
+});
+
+describe("item lines", () => {
+  const meal = {
+    description: "Lunch",
+    calories: 550,
+    protein_g: 40,
+    items: [
+      { name: "Salad", grams: 0, calories: 450, protein_g: 38 },
+      { name: "Bread", grams: 40, calories: 100, protein_g: 2 },
+    ],
+    confidence: "low" as const,
+    note: "",
+  };
+  const totals = { calories: 550, protein_g: 40 };
+
+  it.each([
+    ["the estimate reply", formatEstimateReply({ meal, totals, targets: null, dayLabel: "Today" })],
+    ["the check reply", formatCheckReply({ meal, totals, targets: null })],
+  ])("leave out the weight only for an item without one in %s", (_label, text) => {
+    expect(text.split("\n").slice(1, 3)).toEqual([
+      "• Salad: 450 kcal, 38 g",
+      "• Bread, 40 g: 100 kcal, 2 g",
+    ]);
   });
 });
 
@@ -552,6 +625,7 @@ describe("formatCheckReply", () => {
         "Confidence: low. Size is a guess.",
         "",
         "Not logged. With it, today would be: 1,550 / 1,950 kcal · 85 / 150 g protein",
+        'Reply "log it" to log it.',
       ].join("\n"),
     );
   });
@@ -575,7 +649,7 @@ describe("formatSuggestions", () => {
       budget,
     }).split("\n");
   const PUBLISHED = "1. Salad: 450 kcal, 38 g protein. Lean.";
-  const LAST = "Send what you order to log it.";
+  const LAST = "Reply with a number to log that one.";
 
   it("shows the budget in the heading, with a thousands separator", () => {
     expect(format({}, { calories: 1200, protein_g: 50 })[0]).toBe(

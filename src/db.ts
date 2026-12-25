@@ -62,6 +62,24 @@ export interface RecipeRow {
 
 export type NewRecipe = Omit<RecipeRow, "id">;
 
+export interface AsideRow {
+  id: number;
+  chat_id: number;
+  /** The owner's /check or /suggest message. */
+  request_message_id: number;
+  /** The bot's answer. */
+  reply_message_id: number;
+  /** Unix seconds. */
+  created_at: number;
+  kind: "check" | "suggest";
+  /** What was shown, read with `readAside`. */
+  payload_json: string;
+  /** The meal a check was logged as, or null. */
+  meal_id: number | null;
+}
+
+export type NewAside = Omit<AsideRow, "id" | "meal_id">;
+
 export interface Totals {
   calories: number;
   protein_g: number;
@@ -602,6 +620,88 @@ export async function clearAside(db: D1Database, chatId: number): Promise<void> 
     )
     .bind(chatId)
     .run();
+}
+
+/**
+ * Store what a /check or /suggest showed.
+ *
+ * @param db Database.
+ * @param aside What to insert.
+ */
+export async function insertAside(db: D1Database, aside: NewAside): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO asides (chat_id, request_message_id, reply_message_id, created_at, kind,
+         payload_json)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      aside.chat_id,
+      aside.request_message_id,
+      aside.reply_message_id,
+      aside.created_at,
+      aside.kind,
+      aside.payload_json,
+    )
+    .run();
+}
+
+/**
+ * Find the /check or /suggest a Telegram message belongs to: the command or the bot's answer.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param messageId Message id within the chat.
+ * @returns The row, or null if the message belongs to none.
+ */
+export async function findAsideByMessage(
+  db: D1Database,
+  chatId: number,
+  messageId: number,
+): Promise<AsideRow | null> {
+  return db
+    .prepare(
+      `SELECT * FROM asides WHERE chat_id = ?1 AND (
+         request_message_id = ?2 OR reply_message_id = ?2)
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .bind(chatId, messageId)
+    .first<AsideRow>();
+}
+
+/**
+ * Load what the newest /check or /suggest of a chat showed.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The row, or null if the chat has none.
+ */
+export async function getLatestAside(db: D1Database, chatId: number): Promise<AsideRow | null> {
+  return db
+    .prepare("SELECT * FROM asides WHERE chat_id = ? ORDER BY id DESC LIMIT 1")
+    .bind(chatId)
+    .first<AsideRow>();
+}
+
+/**
+ * Record the meal a check was logged as.
+ *
+ * @param db Database.
+ * @param id Aside id.
+ * @param mealId Meal id.
+ */
+export async function markAsideLogged(db: D1Database, id: number, mealId: number): Promise<void> {
+  await db.prepare("UPDATE asides SET meal_id = ? WHERE id = ?").bind(mealId, id).run();
+}
+
+/**
+ * Delete old /check and /suggest answers.
+ *
+ * @param db Database.
+ * @param olderThanUnix Rows created before this time are removed.
+ */
+export async function pruneAsides(db: D1Database, olderThanUnix: number): Promise<void> {
+  await db.prepare("DELETE FROM asides WHERE created_at < ?").bind(olderThanUnix).run();
 }
 
 /**

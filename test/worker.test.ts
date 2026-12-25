@@ -1,7 +1,13 @@
 import { createExecutionContext, createScheduledController } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import { claimUpdate, insertMeal, setSummaryEnabled, setSummaryTime } from "../src/db";
+import {
+  claimUpdate,
+  insertAside,
+  insertMeal,
+  setSummaryEnabled,
+  setSummaryTime,
+} from "../src/db";
 import worker from "../src/index";
 import { at, NOTHING_STORED, OWNER, rowCounts, rows, STRANGER } from "./helpers";
 import { stubFetch } from "./network";
@@ -298,5 +304,37 @@ describe("scheduled", () => {
       { update_id: 2 },
       { update_id: 3 },
     ]);
+  });
+
+  const aside = (messageId: number, createdAt: number) =>
+    insertAside(env.DB, {
+      chat_id: OWNER,
+      request_message_id: messageId,
+      reply_message_id: messageId + 100,
+      created_at: createdAt,
+      kind: "check",
+      payload_json: "{}",
+    });
+
+  const keptAsides = () => rows("SELECT request_message_id FROM asides ORDER BY id");
+
+  it("prunes asides older than seven days and keeps the rest", async () => {
+    const now = at("2026-12-21T12:00:00Z");
+    const week = 7 * 24 * 60 * 60;
+    await aside(1, now - week - 1);
+    await aside(2, now - week);
+    await aside(3, now - 60);
+
+    await run("2026-12-21T12:00:00Z");
+
+    expect(await keptAsides()).toEqual([{ request_message_id: 2 }, { request_message_id: 3 }]);
+  });
+
+  it("prunes asides only on the hour", async () => {
+    await aside(1, at("2026-12-13T12:07:00Z"));
+
+    await run("2026-12-21T12:07:00Z");
+
+    expect(await keptAsides()).toEqual([{ request_message_id: 1 }]);
   });
 });

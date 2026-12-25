@@ -16,6 +16,16 @@ const MAX_ITEM_LINES = 12;
 // The prompt asks for no more, but the schema cannot enforce it.
 const MAX_SUGGESTIONS = 4;
 
+/**
+ * The options that a /suggest reply lists, in the order it numbers them.
+ *
+ * @param suggestions A found menu.
+ * @returns At most four options.
+ */
+export function shownOptions(suggestions: Suggestions): Suggestions["options"] {
+  return suggestions.options.slice(0, MAX_SUGGESTIONS);
+}
+
 const kcal = (value: number) => Math.round(value).toLocaleString("en-US");
 const grams = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
 
@@ -67,10 +77,11 @@ function mealLines(meal: EstimatedMeal): string[] {
   const hidden = meal.items.length - shown.length;
   return [
     `${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`,
-    ...shown.map(
-      (item) =>
-        `• ${item.name}, ${grams(item.grams)} g: ${kcal(item.calories)} kcal, ${grams(item.protein_g)} g`,
-    ),
+    ...shown.map((item) => {
+      // A suggested menu item is logged without a weight.
+      const weight = item.grams > 0 ? `, ${grams(item.grams)} g` : "";
+      return `• ${item.name}${weight}: ${kcal(item.calories)} kcal, ${grams(item.protein_g)} g`;
+    }),
     ...(hidden > 0 ? [`…and ${hidden} more`] : []),
     [`Confidence: ${meal.confidence}.`, meal.note].filter(Boolean).join(" "),
   ];
@@ -120,6 +131,7 @@ export function formatCheckReply(input: {
     ...mealLines(input.meal),
     "",
     formatTotalsLine("Not logged. With it, today would be", input.totals, input.targets),
+    'Reply "log it" to log it.',
   ].join("\n");
 }
 
@@ -135,7 +147,7 @@ export function formatSuggestions(input: {
   budget: Macros | null;
 }): string {
   const { suggestions, budget } = input;
-  const shown = suggestions.options.slice(0, MAX_SUGGESTIONS);
+  const shown = shownOptions(suggestions);
   const estimated = shown.filter((option) => option.estimated).length;
   const lines = shown.map((option, i) => {
     const mark = option.estimated ? "~" : "";
@@ -158,7 +170,7 @@ export function formatSuggestions(input: {
             : "~ marks an estimate; the others are published figures.",
         ]),
     ...(suggestions.note ? [suggestions.note] : []),
-    "Send what you order to log it.",
+    "Reply with a number to log that one.",
   ].join("\n");
 }
 
