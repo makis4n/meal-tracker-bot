@@ -150,8 +150,7 @@ const MEMORY_SECTIONS: readonly MemorySection[] = ["food", "place", "recipes", "
 const MEMORY_USAGE =
   "Usage: /memory food my plates are 27 cm. The sections are food, place, recipes and body.";
 const MEMORY_TOO_LONG = `That is too long. Keep it under ${NOTE_LIMIT} characters.`;
-const BODY_UNREADABLE =
-  "I couldn't read that into numbers, so /targets won't work until you set it again.";
+const BODY_UNREADABLE = "I couldn't read that into numbers just now. /targets will try again.";
 const BODY_RETRY = "I couldn't read that just now. Send it again.";
 const BODY_FULL = `That would make your body note too long. Send /memory body with the whole note, in under ${NOTE_LIMIT} characters.`;
 const WEIGHT_USAGE = "Usage: /weight 74.2";
@@ -915,11 +914,17 @@ const NO_BODY_DETAILS: Body = {
   goal: "unknown",
 };
 
-/** Whether a read states a detail that the earlier one lacked. */
-function addsDetail(before: Body, after: Body): boolean {
-  return (Object.keys(NO_BODY_DETAILS) as (keyof Body)[]).some(
-    (key) => before[key] === NO_BODY_DETAILS[key] && after[key] !== NO_BODY_DETAILS[key],
-  );
+/**
+ * Whether a read states a detail that the earlier one lacked.
+ *
+ * With an earlier read the bot has asked for particular details, and the goal is never one of
+ * them, so a goal alone does not count: "protein shake, trying to gain" is a meal.
+ */
+function addsDetail(before: Body | null, after: Body): boolean {
+  const earlier = before ?? NO_BODY_DETAILS;
+  return (Object.keys(NO_BODY_DETAILS) as (keyof Body)[])
+    .filter((key) => before === null || key !== "goal")
+    .some((key) => earlier[key] === NO_BODY_DETAILS[key] && after[key] !== NO_BODY_DETAILS[key]);
 }
 
 /**
@@ -952,7 +957,7 @@ async function answerBody(
   }
   // Only a detail that was missing counts. Comparing the reads as a whole would let a
   // slightly different second reading of the old note pass any message off as an answer.
-  if (!addsDetail(before ?? NO_BODY_DETAILS, body)) return false;
+  if (!addsDetail(before, body)) return false;
   if (note.length > NOTE_LIMIT) {
     await deps.telegram.sendMessage(chatId, BODY_FULL);
     return true;

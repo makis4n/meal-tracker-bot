@@ -15,8 +15,7 @@ const NOTHING_SET = [
 const MEMORY_USAGE =
   "Usage: /memory food my plates are 27 cm. The sections are food, place, recipes and body.";
 const TOO_LONG = "That is too long. Keep it under 800 characters.";
-const UNREADABLE =
-  "I couldn't read that into numbers, so /targets won't work until you set it again.";
+const UNREADABLE = "I couldn't read that into numbers just now. /targets will try again.";
 const WEIGHT_USAGE = "Usage: /weight 74.2";
 const NO_WEIGHT = "No weight logged. /weight 74.2 logs one.";
 const NO_BODY = [
@@ -806,6 +805,48 @@ describe("being asked for body details", () => {
 
     expect(await bodyNote()).toBe("5 ft 10, 74 kg, male, moderately active");
     expect(await rowCounts()).toMatchObject({ meals: 1 });
+  });
+
+  it("does not take a meal that mentions a weight goal as the answer", async () => {
+    const bot = createBot();
+    await setBody(bot, body({ age: 0, goal: "unknown" }), "178 cm, 74 kg, male, moderately active");
+    bot.estimator.willReadBody(body({ age: 0, goal: "gain" }));
+    bot.estimator.willReturn(APPLE);
+
+    await bot.send({ text: "protein shake, trying to gain" });
+
+    expect(await bodyNote()).toBe("178 cm, 74 kg, male, moderately active");
+    expect(await rowCounts()).toMatchObject({ meals: 1 });
+  });
+
+  it("keeps a goal given along with the detail that was asked for", async () => {
+    const bot = createBot();
+    await setBody(bot, body({ age: 0, goal: "unknown" }), "178 cm, 74 kg, male, moderately active");
+    bot.estimator.willReadBody(body({ goal: "lose" }));
+
+    await bot.send({ text: "31, and I want to lose weight" });
+
+    expect(await rows("SELECT body_json FROM memory")).toEqual([
+      { body_json: JSON.stringify(body({ goal: "lose" })) },
+    ]);
+    expect(bot.telegram.lastText).toContain(READY);
+  });
+
+  it("takes a goal alone as an answer when everything was asked for", async () => {
+    const bot = createBot();
+    await bot.send({ text: "/memory body" });
+    bot.estimator.willReadBody({
+      height_cm: 0,
+      weight_kg: 0,
+      age: 0,
+      sex: "unknown",
+      activity: "unknown",
+      goal: "lose",
+    });
+
+    await bot.send({ text: "I want to lose weight" });
+
+    expect(await bodyNote()).toBe("I want to lose weight");
   });
 
   it("says the note would be too long, without treating the answer as a meal", async () => {
