@@ -1,10 +1,17 @@
 import { env } from "cloudflare:workers";
+import type { Body } from "../src/body";
 import type { MealRow, SavedMealRow } from "../src/db";
-import type { Estimator, FollowUp, MealEstimate } from "../src/estimate";
+import type { Estimator, MealEstimate, Memory } from "../src/estimate";
 import { handleUpdate, type Deps } from "../src/handler";
-import type { Recipe, RecipeChange } from "../src/recipe";
+import type { Recipe } from "../src/recipe";
 import type { Suggestions } from "../src/suggest";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "../src/telegram";
+
+// The estimator's answers, which may carry a `remember`.
+type MealAnswer = Awaited<ReturnType<Estimator["estimate"]>>;
+type FollowUpAnswer = Awaited<ReturnType<Estimator["interpret"]>>;
+type RecipeAnswer = Awaited<ReturnType<Estimator["recipe"]>>;
+type RecipeChangeAnswer = Awaited<ReturnType<Estimator["reviseRecipe"]>>;
 
 export const OWNER = 4242;
 export const STRANGER = 999;
@@ -66,18 +73,39 @@ export class FakeEstimator implements Estimator {
   estimates: Parameters<Estimator["estimate"]>[0][] = [];
   revisions: { previous: MealEstimate; correction: string }[] = [];
   interpretations: Parameters<Estimator["interpret"]>[0][] = [];
-  private script: (MealEstimate | Error)[] = [];
-  private followUps: (FollowUp | Error)[] = [];
+  private script: (MealAnswer | Error)[] = [];
+  private followUps: (FollowUpAnswer | Error)[] = [];
   recipes: Parameters<Estimator["recipe"]>[0][] = [];
-  private cookings: (Recipe | Error)[] = [];
+  private cookings: (RecipeAnswer | Error)[] = [];
   recipeRevisions: Parameters<Estimator["reviseRecipe"]>[0][] = [];
-  private recipeChanges: (RecipeChange | Error)[] = [];
+  private recipeChanges: (RecipeChangeAnswer | Error)[] = [];
   recipeAdjustments: Parameters<Estimator["adjustRecipe"]>[0][] = [];
   private adjustments: (Recipe | Error)[] = [];
   suggestions: Parameters<Estimator["suggest"]>[0][] = [];
   private menus: (Suggestions | Error)[] = [];
+  memories: Memory[] = [];
+  bodyReads: string[] = [];
+  private bodies: (Body | Error)[] = [];
 
-  willReturn(...results: (MealEstimate | Error)[]) {
+  withMemory(memory: Memory) {
+    this.memories.push(memory);
+    return this;
+  }
+
+  /** Script the answers to reading a body note. */
+  willReadBody(...results: (Body | Error)[]) {
+    this.bodies.push(...results);
+  }
+
+  async readBody(text: string) {
+    this.bodyReads.push(text);
+    const result = this.bodies.shift();
+    if (!result) throw new Error("FakeEstimator has no scripted body left");
+    if (result instanceof Error) throw result;
+    return result;
+  }
+
+  willReturn(...results: (MealAnswer | Error)[]) {
     this.script.push(...results);
   }
 
@@ -87,7 +115,7 @@ export class FakeEstimator implements Estimator {
   }
 
   /** Script the answers to messages sent shortly after a meal without replying. */
-  willInterpret(...results: (FollowUp | Error)[]) {
+  willInterpret(...results: (FollowUpAnswer | Error)[]) {
     this.followUps.push(...results);
   }
 
@@ -100,7 +128,7 @@ export class FakeEstimator implements Estimator {
   }
 
   /** Script the answers to /recipe. */
-  willCook(...results: (Recipe | Error)[]) {
+  willCook(...results: (RecipeAnswer | Error)[]) {
     this.cookings.push(...results);
   }
 
@@ -113,7 +141,7 @@ export class FakeEstimator implements Estimator {
   }
 
   /** Script the answers to replies that change a recipe. A bare recipe is a full answer. */
-  willRevise(...results: (RecipeChange | Recipe | Error)[]) {
+  willRevise(...results: (RecipeChangeAnswer | Recipe | Error)[]) {
     this.recipeChanges.push(
       ...results.map((result) =>
         result instanceof Error || "recipe" in result
@@ -176,12 +204,24 @@ export class FakeEstimator implements Estimator {
     return this.next();
   }
 
-  private next(): MealEstimate {
+  private next(): MealAnswer {
     const result = this.script.shift();
     if (!result) throw new Error("FakeEstimator has no scripted result left");
     if (result instanceof Error) throw result;
     return result;
   }
+}
+
+/**
+ * A stubbed API answer with the `remember` that the meal and recipe formats require, empty as
+ * when there is nothing to remember. A follow-up answer carries it in its estimate.
+ */
+export function withRemember(value: object) {
+  return {
+    remember: "",
+    ...value,
+    ...("estimate" in value ? { estimate: { remember: "", ...(value.estimate as object) } } : {}),
+  };
 }
 
 /** A one-item estimate. */
@@ -273,6 +313,8 @@ export async function rowCounts() {
     "recipes",
     "recipe_messages",
     "asides",
+    "memory",
+    "weights",
   ];
   for (const table of tables) {
     const [row] = await rows<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`);
@@ -290,4 +332,6 @@ export const NOTHING_STORED = {
   recipes: 0,
   recipe_messages: 0,
   asides: 0,
+  memory: 0,
+  weights: 0,
 };

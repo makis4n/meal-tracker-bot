@@ -112,3 +112,19 @@ describe("0011_asides", () => {
     expect(await rows("SELECT * FROM asides")).toEqual([]);
   });
 });
+
+describe("0012_memory", () => {
+  it("adds empty tables for memory and weights", async () => {
+    const split = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0012_"));
+    expect(split).toBeGreaterThan(0);
+    await reset();
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split));
+    await expect(rows("SELECT * FROM memory")).rejects.toThrow(/no such table/);
+    await expect(rows("SELECT * FROM weights")).rejects.toThrow(/no such table/);
+
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+    expect(await rows("SELECT * FROM memory")).toEqual([]);
+    expect(await rows("SELECT * FROM weights")).toEqual([]);
+  });
+});

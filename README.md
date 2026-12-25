@@ -84,6 +84,7 @@ npx wrangler secret put ALLOWED_USER_ID
 - To correct an estimate, send the correction as your next message ("that was a sticky toffee pudding", "the rice was 300 g"). Within an hour of the meal the bot works out whether your text corrects it or is something new, and a corrected meal is updated in place, never counted twice. Replying to the estimate, or to your original message, always corrects that meal, at any time.
 - Log a saved meal by sending its number or its name: it is logged instantly, without a model call. A saved meal is a snapshot of the meal it was saved from, so later corrections to that meal do not change it. Saved meals are numbered 1, 2, 3 in the order you saved them. Forgetting one moves the later ones down by a number, and the reply shows the new list.
 - Ask for a recipe with `/recipe` and a dish, optionally with what you have. Amounts you state are fixed, and weights are raw. Each portion aims for your daily targets minus the saved meals marked daily with `/daily`, divided by your number of main meals (3 unless set with `/plan`), unless the message says otherwise ("4 portions", "600 kcal each"). When the message does not, the bot checks the result against the aim and, if it is more than 10% off, asks once for adjusted amounts. Reply to a recipe with a change ("make it 6 portions", "no sesame oil") to revise it. A small change gets a short answer: what changed and any alternatives to a removed ingredient, with no title or numbers. Reply "full recipe" to see the whole updated recipe with its numbers. A recipe is not logged as a meal; reply `/save <name>` to keep one portion as a saved meal.
+- Tell the bot about yourself once with `/memory`. Claude remembers nothing between calls, so the bot stores four notes and attaches them to requests. `food` (plate sizes, cooking fat, usual portions) goes with meal estimates and corrections. `place` (where you are, chains you visit) goes with `/suggest` and with meal estimates that may search the web. `recipes` (foods to avoid, equipment, time, cupboard, batch habits) goes with recipes and their changes. `body` (height, weight, age, sex, activity, goal) is sent to Claude only once, when you set it, to read it into numbers. Neither the body note nor your weights are ever sent with a meal. `/targets` is worked out in the code, without Claude, from those numbers and your latest logged weight, using the Mifflin-St Jeor formula. It is a starting estimate, not medical advice. The bot also adds lasting facts it learns from your messages to the `food` and `recipes` notes, tells you each time with a "Remembered:" message, and never changes the `body` note or weights by itself.
 
 | Command | Effect |
 | --- | --- |
@@ -105,6 +106,11 @@ npx wrangler secret put ALLOWED_USER_ID
 | `/daily protein` or `/daily 2` | Mark or unmark a saved meal, by name or number, as one you have every day. It is not logged by this; send its name or number when you have it |
 | `/summary` | Turn the daily summary off or on. The reply says which, and the time when it is on |
 | `/summary 2300` | Set its time (24-hour clock, in `TIMEZONE`) and turn it on. The colon is optional: `20`, `730`, `2030` and `20:30` all work. A time that has already passed today starts tomorrow |
+| `/memory` | Show everything you have told the bot about yourself |
+| `/memory food my plates are 27 cm` | Set a note: `food`, `place`, `recipes` or `body` (up to 800 characters). `/memory food` shows one, `/memory food clear` removes it |
+| `/weight 74.2` | Log today's weight in kg (20-400). A second entry on the same day replaces the first |
+| `/weight` | Show your latest weight |
+| `/targets` | Suggest daily calorie and protein targets. They are only used if you send the `/goal` it shows |
 | `/id` | Show your Telegram user id |
 | `/help` | List the commands |
 

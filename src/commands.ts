@@ -40,6 +40,23 @@ export function parseMealNumber(text: string): number | null {
   return Number(digits) || null;
 }
 
+const MIN_WEIGHT_KG = 20;
+const MAX_WEIGHT_KG = 400;
+
+/**
+ * Parse a body weight such as "74.2", "74,2" or "74.2 kg".
+ *
+ * @param text Text as typed.
+ * @returns The weight in kilograms with one decimal, or null if the text is not a weight from
+ *   20 to 400 kg.
+ */
+export function parseWeight(text: string): number | null {
+  const match = /^(\d+(?:[.,]\d+)?)\s*(?:kg)?$/i.exec(text.trim());
+  if (!match) return null;
+  const kg = Math.round(Number(match[1]?.replace(",", ".")) * 10) / 10;
+  return kg >= MIN_WEIGHT_KG && kg <= MAX_WEIGHT_KG ? kg : null;
+}
+
 /**
  * Reduce a short typed phrase to what it says, ignoring case, surrounding quotes and closing
  * punctuation.

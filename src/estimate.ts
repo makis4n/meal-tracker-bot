@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { BODY_SYSTEM_PROMPT, BodySchema, type Body } from "./body";
 import {
   RECIPE_SYSTEM_PROMPT,
   RecipeSchema,
@@ -68,6 +69,18 @@ function checkSource<T>(result: T, allowed: Set<string>): T {
   return "source" in result ? (check(result as unknown as MealEstimate) as unknown as T) : result;
 }
 
+/** An answer with any `remember` taken out, at the top level and on a nested estimate. */
+function forgetting<T>(answer: T): T {
+  if (typeof answer !== "object" || answer === null) return answer;
+  const { remember: _dropped, ...rest } = answer as T & { remember?: string };
+  const nested = (rest as { estimate?: unknown }).estimate;
+  return (
+    typeof nested === "object" && nested !== null
+      ? { ...rest, estimate: forgetting(nested) }
+      : rest
+  ) as T;
+}
+
 /** What a message sent shortly after a logged meal turned out to be. */
 export const FollowUpSchema = z.object({
   target: z.enum(["previous_meal", "new_meal"]),
@@ -76,21 +89,58 @@ export const FollowUpSchema = z.object({
 
 export type FollowUp = z.infer<typeof FollowUpSchema>;
 
+// What the model is asked for also has `remember`, a lasting fact the user's words state, or "".
+// It is not in the schemas above, which are also the shapes of what is stored.
+const MealAnswerSchema = MealEstimateSchema.extend({ remember: z.string() });
+const FollowUpAnswerSchema = FollowUpSchema.extend({ estimate: MealAnswerSchema });
+const RecipeAnswerSchema = RecipeSchema.extend({ remember: z.string() });
+const RecipeChangeAnswerSchema = RecipeChangeSchema.extend({ remember: z.string() });
+
+/** An answer, with the lasting fact the model found in the user's words, if it found one. */
+export type Remembering<T> = T & { remember?: string };
+/** A follow-up answer, whose estimate carries the lasting fact. */
+export type FollowUpAnswer = FollowUp & { estimate: Remembering<MealEstimate> };
+
+/** Leave out an empty `remember`, so that nothing to remember looks the same as none at all. */
+function dropEmptyRemember<T extends { remember?: string }>(answer: T): T {
+  if (answer.remember !== "") return answer;
+  const { remember: _, ...rest } = answer;
+  return rest as T;
+}
+
+/** The owner's standing notes that requests carry. An empty string means there is none. */
+export interface Memory {
+  /** How they eat and cook. */
+  food: string;
+  /** Where they are and where they eat out. */
+  place: string;
+  /** Their preferences for recipes. */
+  recipes: string;
+}
+
 export interface Estimator {
+  /** An estimator like this one whose requests carry these notes. */
+  withMemory(memory: Memory): Estimator;
+  /** Read a note the owner wrote about their body into numbers. No other note is attached. */
+  readBody(text: string): Promise<Body>;
   estimate(input: {
     image?: { base64: string; mediaType: string };
     text?: string;
-  }): Promise<MealEstimate>;
-  revise(previous: MealEstimate, correction: string): Promise<MealEstimate>;
+  }): Promise<Remembering<MealEstimate>>;
+  revise(previous: MealEstimate, correction: string): Promise<Remembering<MealEstimate>>;
   /**
    * Decide whether a message that is not a reply corrects the meal logged just before it
    * or describes a new one, and estimate accordingly.
    */
-  interpret(input: { text: string; previous: MealEstimate; minutesAgo: number }): Promise<FollowUp>;
+  interpret(input: {
+    text: string;
+    previous: MealEstimate;
+    minutesAgo: number;
+  }): Promise<FollowUpAnswer>;
   /**
    * Write a recipe for what the user asked for, with portions sized to `aim` if there is one.
    */
-  recipe(input: { request: string; aim: PortionAim | null }): Promise<Recipe>;
+  recipe(input: { request: string; aim: PortionAim | null }): Promise<Remembering<Recipe>>;
   /** Change the amounts of a recipe whose `portion` missed `aim`, so that it comes closer. */
   adjustRecipe(input: {
     request: string;
@@ -114,7 +164,7 @@ export interface Estimator {
     recipe: Recipe;
     change: string;
     aim: PortionAim | null;
-  }): Promise<RecipeChange>;
+  }): Promise<Remembering<RecipeChange>>;
   /**
    * Search the web for a restaurant's menu and suggest what to order, within `budget` if there
    * is one. Throws EstimateError "search_off", without a model call, if web search is off.
@@ -138,6 +188,8 @@ const SYSTEM_PROMPT = `You estimate what one person ate, from a photo, a short d
 Anything the user states, such as weights, ingredients, brand, cooking method or "half of this", is fact and overrides what the photo suggests. Weights are as eaten, so cooked weight for cooked food. Include cooking fat, dressings and sauces as their own items when they are likely present, since they are the usual source of under-counting. If the photo shows a nutrition label or packaging with figures, read the figures and scale them to the amount eaten instead of estimating.
 
 Give one item per distinct food, each with its weight in grams, calories and grams of protein. The description is a short name for the whole meal, about six words at most. Confidence reflects mostly how sure you are about portion sizes. The note is one short sentence naming the biggest uncertainty, or an empty string if there is none. The source is an empty string by default.
+
+The remember field is for a lasting fact about how this person eats or cooks that their own words in this message state: a usual portion, a product they always use, the size of their plates or bowls, how they cook. Write it as one short plain sentence, for example "Rice portions are about 250 g cooked." Leave it as an empty string for anything that is only about this meal (what it was, or how much of it they ate this time), for anything already in the notes they have given, for anything inferred from a photo, and whenever in doubt.
 
 Drinks that contain calories count. If there is no food or drink to log, set is_meal to false and leave the items empty. The user may write in English or Swedish; always answer in English.`;
 
@@ -163,6 +215,15 @@ const RECIPE_TIMEOUT_MS = 50_000;
 // Routing is a one-word answer, and the recipe change it may lead to still has to run after it.
 const ROUTE_TIMEOUT_MS = 15_000;
 const ADJUST_TIMEOUT_MS = 30_000;
+// Reading a body note is a few fields from a few words.
+const BODY_TIMEOUT_MS = 15_000;
+
+const NO_MEMORY: Memory = { food: "", place: "", recipes: "" };
+const FOOD_NOTE =
+  "What the user has told you about how they eat and cook (use it unless this message says otherwise)";
+const PLACE_NOTE = "Where the user is and where they eat out";
+const RECIPES_NOTE =
+  "The user's standing preferences for recipes (this request overrides them where they differ)";
 
 type Effort = NonNullable<Anthropic.Beta.BetaOutputConfig["effort"]>;
 type ImageMediaType = Anthropic.Beta.BetaBase64ImageSource["media_type"];
@@ -177,6 +238,18 @@ const IMAGE_MEDIA_TYPES: readonly ImageMediaType[] = [
 
 const perPortionAim = (aim: PortionAim | null) =>
   `Per-portion aim: ${aim ? `${aim.calories} kcal and ${aim.protein_g} g protein` : "none"}.`;
+
+/** Add a note as a last paragraph of the request's text. An empty note changes nothing. */
+function withNote(
+  content: Anthropic.Beta.BetaContentBlockParam[],
+  label: string,
+  note: string,
+): Anthropic.Beta.BetaContentBlockParam[] {
+  if (!note) return content;
+  return content.map((block) =>
+    block.type === "text" ? { ...block, text: `${block.text}\n\n${label}: ${note}` } : block,
+  );
+}
 
 function toEstimateError(error: unknown): unknown {
   if (error instanceof Anthropic.AuthenticationError) return new EstimateError("auth", error.message);
@@ -208,8 +281,8 @@ function toEstimateError(error: unknown): unknown {
  * @param opts.webSearch Whether meal estimates from the user's words may search the web, and
  *   whether menu suggestions, which need it, are available at all.
  * @param opts.timeZone IANA timezone, given to the search as the user's location.
- * @returns The estimator. Its methods throw EstimateError when the API call
- *   fails or yields no usable output.
+ * @returns The estimator, with no notes attached. Its methods throw EstimateError when the API
+ *   call fails or yields no usable output.
  */
 export function createEstimator(opts: {
   apiKey: string;
@@ -218,6 +291,13 @@ export function createEstimator(opts: {
   webSearch: boolean;
   timeZone: string;
 }): Estimator {
+  return estimatorWith(opts, NO_MEMORY);
+}
+
+function estimatorWith(
+  opts: Parameters<typeof createEstimator>[0],
+  memory: Memory,
+): Estimator {
   const client = new Anthropic({ apiKey: opts.apiKey, maxRetries: 0, timeout: 35_000 });
   const effort = EFFORTS.find((e) => e === opts.effort) ?? "medium";
   const webSearchTool = (maxUses: number): Anthropic.Beta.BetaWebSearchTool20260318 => ({
@@ -324,7 +404,9 @@ export function createEstimator(opts: {
     }
     const result = schema.safeParse(json);
     if (!result.success) throw new EstimateError("unparseable", result.error.message);
-    return checkSource(result.data, sites);
+    // After a search, web text is in front of the model, and only the prompt keeps it out of
+    // `remember`. Nothing is learned from such an answer, so a page cannot write to the notes.
+    return checkSource(searches > 0 ? forgetting(result.data) : result.data, sites);
   }
 
   /**
@@ -337,13 +419,16 @@ export function createEstimator(opts: {
     hasUserText: boolean,
     previousSource = "",
   ): Promise<z.infer<Schema>> {
+    const noted = withNote(content, FOOD_NOTE, memory.food);
     const kept = new Set<string>();
     const previousSite = siteOf(previousSource);
     if (previousSite !== null) kept.add(previousSite);
     if (opts.webSearch && hasUserText) {
       try {
         const system = `${SYSTEM_PROMPT}\n\n${SEARCH_PROMPT}`;
-        return await searchRequest(schema, content, system, MAX_MEAL_SEARCHES, kept);
+        // Only a search has a use for where the user is.
+        const placed = withNote(noted, PLACE_NOTE, memory.place);
+        return await searchRequest(schema, placed, system, MAX_MEAL_SEARCHES, kept);
       } catch (error) {
         // Only a rejected request is retried: other failures may have used up the time.
         if (!(error instanceof EstimateError) || error.reason !== "api_400") throw error;
@@ -351,11 +436,23 @@ export function createEstimator(opts: {
       }
     }
     // No search ran, so the only source this answer can have is the one the meal had.
-    return checkSource(await request(schema, content, SYSTEM_PROMPT), kept);
+    return checkSource(await request(schema, noted, SYSTEM_PROMPT), kept);
   }
 
   return {
-    estimate({ image, text }) {
+    withMemory: (given) => estimatorWith(opts, given),
+
+    readBody(text) {
+      return request(
+        BodySchema,
+        [{ type: "text", text }],
+        BODY_SYSTEM_PROMPT,
+        BODY_TIMEOUT_MS,
+        "low",
+      );
+    },
+
+    async estimate({ image, text }) {
       const content: Anthropic.Beta.BetaContentBlockParam[] = [];
       if (image) {
         content.push({
@@ -371,10 +468,10 @@ export function createEstimator(opts: {
         type: "text",
         text: text ? `What the user wrote about this meal: ${text}` : "Estimate this meal.",
       });
-      return mealRequest(MealEstimateSchema, content, Boolean(text));
+      return dropEmptyRemember(await mealRequest(MealAnswerSchema, content, Boolean(text)));
     },
 
-    revise(previous, correction) {
+    async revise(previous, correction) {
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         {
           type: "text",
@@ -386,10 +483,11 @@ The user's correction: ${correction}
 Return the full updated estimate, keeping unaffected items as they were. If the message is not a correction you can apply to this meal, set is_meal to false.`,
         },
       ];
-      return mealRequest(MealEstimateSchema, content, true, previous.source);
+      const answer = await mealRequest(MealAnswerSchema, content, true, previous.source);
+      return dropEmptyRemember(answer);
     },
 
-    interpret({ text, previous, minutesAgo }) {
+    async interpret({ text, previous, minutesAgo }) {
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         {
           type: "text",
@@ -401,16 +499,22 @@ They have now sent this message, not as a reply to anything: ${text}
 Decide what the message is. If it corrects, renames or adjusts the meal above, for example by saying what the food really was, changing a portion, or adding something that was part of that meal, set target to "previous_meal" and return the full updated estimate for that meal, keeping unaffected items as they were. If it describes something else they ate or drank, set target to "new_meal" and return an estimate of only the new food. If it is neither, set target to "new_meal" and is_meal to false with empty items.`,
         },
       ];
-      return mealRequest(FollowUpSchema, content, true, previous.source);
+      const answer = await mealRequest(FollowUpAnswerSchema, content, true, previous.source);
+      return { ...answer, estimate: dropEmptyRemember(answer.estimate) };
     },
 
-    recipe({ request: wanted, aim }) {
-      return request(
-        RecipeSchema,
-        [{ type: "text", text: `${wanted}\n${perPortionAim(aim)}` }],
+    async recipe({ request: wanted, aim }) {
+      const answer = await request(
+        RecipeAnswerSchema,
+        withNote(
+          [{ type: "text", text: `${wanted}\n${perPortionAim(aim)}` }],
+          RECIPES_NOTE,
+          memory.recipes,
+        ),
         RECIPE_SYSTEM_PROMPT,
         RECIPE_TIMEOUT_MS,
       );
+      return dropEmptyRemember(answer);
     },
 
     adjustRecipe({ request: wanted, recipe, portion, aim }) {
@@ -429,10 +533,16 @@ Summed by the app, one portion currently comes to ${portion.calories} kcal and $
 Change ingredient amounts, and the number of portions only if that is needed, so that one portion comes within 10% of the aim, protein first. Amounts the user stated in the request stay exactly as they are. Keep the dish, title and steps unless an amount change requires a step to change. Return the full recipe.`,
         },
       ];
-      return request(RecipeSchema, content, RECIPE_SYSTEM_PROMPT, ADJUST_TIMEOUT_MS, "low");
+      return request(
+        RecipeSchema,
+        withNote(content, RECIPES_NOTE, memory.recipes),
+        RECIPE_SYSTEM_PROMPT,
+        ADJUST_TIMEOUT_MS,
+        "low",
+      );
     },
 
-    reviseRecipe({ request: wanted, recipe, change, aim }) {
+    async reviseRecipe({ request: wanted, recipe, change, aim }) {
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         {
           type: "text",
@@ -458,7 +568,13 @@ Set full to true only when the cook needs the whole recipe again: the number of 
 Amounts the user fixed in the original request stay fixed unless the change says otherwise. Set recipe.user_set_portions to true if the change, or the original request, fixes the number of portions or the size of a portion. If the message is not a change that can be applied to this recipe, set recipe.is_recipe to false.`,
         },
       ];
-      return request(RecipeChangeSchema, content, RECIPE_SYSTEM_PROMPT, RECIPE_TIMEOUT_MS);
+      const answer = await request(
+        RecipeChangeAnswerSchema,
+        withNote(content, RECIPES_NOTE, memory.recipes),
+        RECIPE_SYSTEM_PROMPT,
+        RECIPE_TIMEOUT_MS,
+      );
+      return dropEmptyRemember(answer);
     },
 
     async routeAfterRecipe({ text, title, ingredients, offered }) {
@@ -489,7 +605,11 @@ The user's message: ${text}`,
       const amount = budget ? `${budget.calories} kcal and ${budget.protein_g} g protein` : "none";
       return searchRequest(
         SuggestionsSchema,
-        [{ type: "text", text: `Restaurant: ${restaurant}\nBudget for this meal: ${amount}.` }],
+        withNote(
+          [{ type: "text", text: `Restaurant: ${restaurant}\nBudget for this meal: ${amount}.` }],
+          PLACE_NOTE,
+          memory.place,
+        ),
         SUGGEST_SYSTEM_PROMPT,
         MAX_SUGGEST_SEARCHES,
         new Set(),

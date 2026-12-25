@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createEstimator } from "../src/estimate";
 import { AFTER_RECIPE_SYSTEM_PROMPT, RECIPE_SYSTEM_PROMPT, type Recipe } from "../src/recipe";
+import { withRemember } from "./helpers";
 import { stubFetch } from "./network";
 
 const recipe: Recipe = {
@@ -14,7 +15,7 @@ const recipe: Recipe = {
 };
 
 /** Answer the Messages API with `answer`. */
-const stubMessages = (answer: unknown = recipe) =>
+const stubMessages = (answer: object = recipe) =>
   stubFetch((url) =>
     url.startsWith("https://api.anthropic.com/v1/messages")
       ? Response.json({
@@ -22,7 +23,7 @@ const stubMessages = (answer: unknown = recipe) =>
           type: "message",
           role: "assistant",
           model: "test-model",
-          content: [{ type: "text", text: JSON.stringify(answer) }],
+          content: [{ type: "text", text: JSON.stringify(withRemember(answer)) }],
           stop_reason: "end_turn",
           usage: { input_tokens: 1, output_tokens: 1 },
         })

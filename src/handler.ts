@@ -1,4 +1,5 @@
 import { readAside, type CheckPayload, type SuggestPayload } from "./aside";
+import { readStoredBody, type Body } from "./body";
 import {
   isLogRequest,
   normaliseMealName,
@@ -6,9 +7,16 @@ import {
   parseCommand,
   parseMealNumber,
   parseOptionChoice,
+  parseWeight,
 } from "./commands";
 import * as store from "./db";
-import { EstimateError, sourceUrl, type Estimator, type MealEstimate } from "./estimate";
+import {
+  EstimateError,
+  sourceUrl,
+  type Estimator,
+  type MealEstimate,
+  type Remembering,
+} from "./estimate";
 import {
   formatCheckReply,
   formatDailyMeals,
@@ -17,17 +25,23 @@ import {
   formatDaySummary,
   formatEstimateReply,
   formatForgotReply,
+  formatMemory,
+  formatMemorySection,
   formatPlan,
   formatRecipeChangeReply,
   formatRecipeReply,
   formatSavedMeals,
   formatSavedReply,
   formatSuggestions,
+  formatTargetSuggestion,
   formatTotalsLine,
   formatWeek,
+  formatWeightLogged,
   helpText,
   shownOptions,
+  type MemorySection,
 } from "./format";
+import { addFact, cleanFact, NOTE_LIMIT, noteIsFull } from "./learn";
 import {
   AIM_TOLERANCE,
   aimError,
@@ -42,6 +56,7 @@ import {
   readStoredRecipe,
 } from "./recipe";
 import type { Suggestions } from "./suggest";
+import { suggestTargets } from "./targets";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "./telegram";
 import { addDays, formatClock, localDate, localMinutes, parseClock } from "./time";
 
@@ -73,6 +88,7 @@ const NO_MEAL_TO_CORRECT =
 const ALREADY_LOGGED = "That one is already logged.";
 const CHECK_REPLY_HINT =
   'To log that meal, send "log it". To check something else, send /check again.';
+const BODY_RESEND = "Send /memory body again with everything in it.";
 const NOTHING_TO_LOG = "There is nothing to log. Use /check first, or describe what you ate.";
 const WHICH_OPTION = "Which one? Send its number.";
 const OPTION_REPLY_HINT = "To log one of these, send its number.";
@@ -123,6 +139,18 @@ const DAILY_USAGE =
   "Usage: /daily protein, or its number, marks or unmarks a saved meal you have every day.";
 // Main meals in a day for a chat that has not set a number with /plan.
 const DEFAULT_MAIN_MEALS = 3;
+const MEMORY_SECTIONS: readonly MemorySection[] = ["food", "place", "recipes", "body"];
+const MEMORY_USAGE =
+  "Usage: /memory food my plates are 27 cm. The sections are food, place, recipes and body.";
+const MEMORY_TOO_LONG = `That is too long. Keep it under ${NOTE_LIMIT} characters.`;
+const BODY_UNREADABLE =
+  "I couldn't read that into numbers, so /targets won't work until you set it again.";
+const WEIGHT_USAGE = "Usage: /weight 74.2";
+const NO_WEIGHT = "No weight logged. /weight 74.2 logs one.";
+// The days, today included, within which an earlier weight is worth comparing with.
+const WEIGHT_COMPARE_DAYS = 14;
+const NO_BODY =
+  "I need some details first. For example: /memory body 178 cm, 74 kg, 31, male, moderately active, losing weight";
 
 /**
  * Handle one Telegram update.
@@ -146,6 +174,17 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
 
   if (message.from?.id !== deps.config.allowedUserId || message.chat.type !== "private") return;
   if (!(await store.claimUpdate(deps.db, update.update_id, Math.floor(Date.now() / 1000)))) return;
+
+  // Everything below asks the model through an estimator that carries the owner's notes.
+  const memory = await store.getMemory(deps.db, chatId);
+  deps = {
+    ...deps,
+    estimator: deps.estimator.withMemory({
+      food: memory?.food ?? "",
+      place: memory?.place ?? "",
+      recipes: memory?.recipes ?? "",
+    }),
+  };
 
   if (message.text?.startsWith("/")) {
     await handleCommand(command, message, deps);
@@ -682,8 +721,149 @@ async function handleCommand(
       );
       return;
     }
+    case "memory": {
+      const [arg] = command.args;
+      if (arg === undefined) {
+        await send(formatMemory(await store.getMemory(db, chatId)));
+        return;
+      }
+      const section = MEMORY_SECTIONS.find((s) => s === arg.toLowerCase());
+      if (!section) {
+        await send(MEMORY_USAGE);
+        return;
+      }
+      // Taken from the message text rather than the arguments, to keep its line breaks.
+      const text = afterCommand(afterCommand(message.text ?? ""));
+      if (!text) {
+        const memory = await store.getMemory(db, chatId);
+        await send(formatMemorySection(section, memory?.[section] ?? null));
+        return;
+      }
+      // Compared after tidying, because a phone keyboard adds a full stop unasked.
+      if (normalisePhrase(text) === "clear") {
+        if (section === "body") await store.setMemoryBody(db, chatId, null, null);
+        else await store.setMemoryNote(db, chatId, section, null);
+        await send(`Cleared. ${formatMemorySection(section, null)}`);
+        return;
+      }
+      if (text.length > NOTE_LIMIT) {
+        await send(MEMORY_TOO_LONG);
+        return;
+      }
+      if (section === "body") {
+        await saveBody(text, message, deps);
+        return;
+      }
+      await store.setMemoryNote(db, chatId, section, text);
+      await send(`Saved. ${formatMemorySection(section, text)}`);
+      return;
+    }
+    case "weight": {
+      const arg = afterCommand(message.text ?? "");
+      if (!arg) {
+        const latest = await store.latestWeight(db, chatId);
+        await send(
+          latest
+            ? `Latest weight: ${latest.kg} kg (${formatDateLabel(latest.local_date)}).`
+            : NO_WEIGHT,
+        );
+        return;
+      }
+      const kg = parseWeight(arg);
+      if (kg === null) {
+        await send(WEIGHT_USAGE);
+        return;
+      }
+      await store.setWeight(db, chatId, today, kg);
+      const recent = await store.weightsSince(db, chatId, addDays(today, 1 - WEIGHT_COMPARE_DAYS));
+      const previous = recent.filter((entry) => entry.local_date < today).at(-1) ?? null;
+      await send(formatWeightLogged(kg, previous));
+      return;
+    }
+    case "targets": {
+      const memory = await store.getMemory(db, chatId);
+      const body = readStoredBody(memory?.body_json ?? null);
+      if (!body) {
+        await send(NO_BODY);
+        return;
+      }
+      const { suggestion, missing } = await targetsFor(body, chatId, db);
+      await send(
+        suggestion
+          ? formatTargetSuggestion(suggestion)
+          : stillNeeded(missing),
+      );
+      return;
+    }
     default:
       await send("Unknown command. Send /help for the list.");
+  }
+}
+
+/** Keep the body note, then read it into numbers for /targets. */
+async function saveBody(text: string, message: TelegramMessage, deps: Deps): Promise<void> {
+  const chatId = message.chat.id;
+  // Stored before the call, so that the note is kept whatever happens to it.
+  await store.setMemoryBody(deps.db, chatId, text, null);
+  await showTyping(message, deps);
+  const saved = `Saved. ${formatMemorySection("body", text)}`;
+  let body: Body;
+  try {
+    body = await deps.estimator.readBody(text);
+  } catch (error) {
+    const reason = error instanceof EstimateError ? error.reason : "unexpected";
+    console.error(`Reading the body note failed (${reason})`, error);
+    await deps.telegram.sendMessage(chatId, `${saved}\n${BODY_UNREADABLE}`);
+    return;
+  }
+  await store.setMemoryBody(deps.db, chatId, text, JSON.stringify(body));
+  const { missing } = await targetsFor(body, chatId, deps.db);
+  await deps.telegram.sendMessage(
+    chatId,
+    missing ? `${saved}\n${stillNeeded(missing)}` : saved,
+  );
+}
+
+/** Suggested targets from the body note, with the last logged weight in place of its own. */
+async function targetsFor(body: Body, chatId: number, db: D1Database) {
+  return suggestTargets(body, (await store.latestWeight(db, chatId))?.kg ?? null);
+}
+
+function stillNeeded(missing: string[]): string {
+  // Setting the body note replaces it, so the owner has to send the whole of it again.
+  return `For /targets I still need: ${missing.join(", ")}. ${BODY_RESEND}`;
+}
+
+/**
+ * Add a lasting fact from the model to a note, and say so. Called once the meal or recipe has
+ * been answered, so a failure is only logged: it must not fail what was just handled.
+ */
+async function learn(
+  section: "food" | "recipes",
+  fact: string | undefined,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  if (!fact) return;
+  const chatId = message.chat.id;
+  try {
+    const note = (await store.getMemory(deps.db, chatId))?.[section] ?? null;
+    const added = addFact(note, fact);
+    if (added !== null) {
+      await store.setMemoryNote(deps.db, chatId, section, added);
+      await deps.telegram.sendMessage(
+        chatId,
+        `Remembered: ${cleanFact(fact)}\n/memory shows and changes what I know.`,
+      );
+    } else if (noteIsFull(note, fact)) {
+      const name = section === "food" ? "food" : "recipe";
+      await deps.telegram.sendMessage(
+        chatId,
+        `I didn't add "${cleanFact(fact)}" because your ${name} note is full. Shorten it with /memory ${section}.`,
+      );
+    }
+  } catch (error) {
+    console.error("Remembering a fact failed", error);
   }
 }
 
@@ -698,7 +878,10 @@ async function logPhoto(fileId: string, message: TelegramMessage, deps: Deps): P
     const image = await downloadImage(fileId, deps);
     return deps.estimator.estimate({ image, text: message.caption });
   });
-  if (estimate) await logMeal(estimate, "photo", message.caption ?? null, message, deps);
+  if (!estimate) return;
+  await logMeal(estimate, "photo", message.caption ?? null, message, deps);
+  // Without a caption there are no words of the owner's to learn from.
+  if (estimate.is_meal && message.caption) await learn("food", estimate.remember, message, deps);
 }
 
 async function logText(
@@ -717,6 +900,7 @@ async function logText(
     deps,
     afterRecipe ? NOT_A_MEAL_AFTER_RECIPE : NOT_A_MEAL,
   );
+  if (estimate.is_meal) await learn("food", estimate.remember, message, deps);
 }
 
 /** /check on an image, with `text` being any words after the command. */
@@ -740,15 +924,17 @@ async function checkMeal(
   message: TelegramMessage,
   deps: Deps,
   logAs: Pick<CheckPayload, "source" | "user_text">,
-  run: () => Promise<MealEstimate>,
+  run: () => Promise<Remembering<MealEstimate>>,
 ): Promise<void> {
   await store.markAside(deps.db, message.chat.id, message.date);
-  const estimate = await tryEstimate(message, deps, run);
-  if (!estimate?.is_meal) {
+  const answer = await tryEstimate(message, deps, run);
+  if (!answer?.is_meal) {
     await keepNothing("check", message, deps);
-    if (estimate) await reply(message, NOT_A_MEAL, deps);
+    if (answer) await reply(message, NOT_A_MEAL, deps);
     return;
   }
+  // Kept out of the stored estimate: it is not part of the meal.
+  const { remember, ...estimate } = answer;
   const chatId = message.chat.id;
   const date = localDate(message.date, deps.config.timeZone);
   const { calories, protein_g } = mealValues(estimate);
@@ -760,6 +946,7 @@ async function checkMeal(
   });
   const sent = await reply(message, text, deps);
   await keepAside("check", { estimate, ...logAs }, sent.message_id, message, deps);
+  if (logAs.user_text) await learn("food", remember, message, deps);
 }
 
 /** Reply with what to order at a restaurant, fitted to what a meal should come to now. */
@@ -898,6 +1085,7 @@ async function logFollowUp(
   } else {
     await logMeal(result.estimate, "text", text, message, deps);
   }
+  if (result.estimate.is_meal) await learn("food", result.estimate.remember, message, deps);
 }
 
 /** The chat's number of main meals, its daily meals, and what each main meal should come to. */
@@ -920,10 +1108,10 @@ async function makeRecipe(request: string, message: TelegramMessage, deps: Deps)
       request,
       plan,
       startedAt,
-      run: async () => ({
-        recipe: await deps.estimator.recipe({ request, aim: plan.aim }),
-        brief: null,
-      }),
+      run: async () => {
+        const { remember, ...recipe } = await deps.estimator.recipe({ request, aim: plan.aim });
+        return { recipe, brief: null, remember };
+      },
       failed: RECIPE_FAILED,
       unusable: NOT_A_RECIPE,
     },
@@ -1041,11 +1229,14 @@ async function resendRecipe(
 interface RecipeDraft {
   recipe: Recipe;
   brief: { summary: string; alternatives: string[] } | null;
+  /** A lasting preference the model found in the owner's words. */
+  remember?: string;
 }
 
-function toDraft({ recipe, summary, alternatives, full }: RecipeChange): RecipeDraft {
+function toDraft(change: Remembering<RecipeChange>): RecipeDraft {
+  const { recipe, summary, alternatives, full, remember } = change;
   const brief = { summary, alternatives: alternatives.slice(0, MAX_ALTERNATIVES) };
-  return { recipe, brief: full ? null : brief };
+  return { recipe, brief: full ? null : brief, remember };
 }
 
 /** The request and full recipe kept with a row, or null if it has none that can be read. */
@@ -1160,6 +1351,8 @@ async function cookRecipe(
     request: offered ? `${job.request.replace(/[.!?\s]+$/, "")}.${offered}` : job.request,
     recipe_json: JSON.stringify(recipe),
   });
+  // From the first answer, also when an adjustment replaced its recipe.
+  await learn("recipes", draft.remember, message, deps);
 }
 
 /**
@@ -1284,6 +1477,7 @@ async function correctMeal(
     return;
   }
   await applyCorrection(meal, estimate, message, deps);
+  await learn("food", estimate.remember, message, deps);
 }
 
 /** Replace a meal's estimate in place and reply with the result. */

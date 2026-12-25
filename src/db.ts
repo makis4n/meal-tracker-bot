@@ -91,6 +91,28 @@ export interface Targets {
   protein_g: number | null;
 }
 
+/** What the owner has told the bot about themselves. Null means not set. */
+export interface MemoryRow {
+  chat_id: number;
+  food: string | null;
+  place: string | null;
+  recipes: string | null;
+  /** As the owner wrote it. */
+  body: string | null;
+  /** `body` read into a `Body`, or null if it could not be. */
+  body_json: string | null;
+}
+
+/** The notes that are stored as text only. */
+export type MemoryNote = "food" | "place" | "recipes";
+
+export interface WeightRow {
+  chat_id: number;
+  /** YYYY-MM-DD in the configured timezone. */
+  local_date: string;
+  kg: number;
+}
+
 export interface ChatSettings {
   /** Minutes after local midnight, or null for the default. */
   summary_minutes: number | null;
@@ -877,4 +899,119 @@ export async function getLatestRecipe(db: D1Database, chatId: number): Promise<R
     .prepare("SELECT * FROM recipes WHERE chat_id = ? ORDER BY created_at DESC, id DESC LIMIT 1")
     .bind(chatId)
     .first<RecipeRow>();
+}
+
+/**
+ * Load what a chat has told the bot about itself.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The row, or null if the chat has never stored anything.
+ */
+export async function getMemory(db: D1Database, chatId: number): Promise<MemoryRow | null> {
+  return db.prepare("SELECT * FROM memory WHERE chat_id = ?").bind(chatId).first<MemoryRow>();
+}
+
+/**
+ * Set or clear one note, leaving the others as they are.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param section Which note.
+ * @param text The note, or null to clear it.
+ */
+export async function setMemoryNote(
+  db: D1Database,
+  chatId: number,
+  section: MemoryNote,
+  text: string | null,
+): Promise<void> {
+  // A column name cannot be bound; `section` is one of three fixed words.
+  await db
+    .prepare(
+      `INSERT INTO memory (chat_id, ${section}) VALUES (?, ?)
+       ON CONFLICT (chat_id) DO UPDATE SET ${section} = excluded.${section}`,
+    )
+    .bind(chatId, text)
+    .run();
+}
+
+/**
+ * Set or clear the body note and the numbers read from it.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param text The note, or null to clear it.
+ * @param bodyJson The note as a JSON `Body`, or null if there is none.
+ */
+export async function setMemoryBody(
+  db: D1Database,
+  chatId: number,
+  text: string | null,
+  bodyJson: string | null,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO memory (chat_id, body, body_json) VALUES (?, ?, ?)
+       ON CONFLICT (chat_id) DO UPDATE SET body = excluded.body, body_json = excluded.body_json`,
+    )
+    .bind(chatId, text, bodyJson)
+    .run();
+}
+
+/**
+ * Log a day's weight, replacing any already logged for that day.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param localDate Local date, YYYY-MM-DD.
+ * @param kg Weight in kilograms.
+ */
+export async function setWeight(
+  db: D1Database,
+  chatId: number,
+  localDate: string,
+  kg: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO weights (chat_id, local_date, kg) VALUES (?, ?, ?)
+       ON CONFLICT (chat_id, local_date) DO UPDATE SET kg = excluded.kg`,
+    )
+    .bind(chatId, localDate, kg)
+    .run();
+}
+
+/**
+ * Load a chat's weight for the latest date that has one.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The entry, or null if no weight was logged.
+ */
+export async function latestWeight(db: D1Database, chatId: number): Promise<WeightRow | null> {
+  return db
+    .prepare("SELECT * FROM weights WHERE chat_id = ? ORDER BY local_date DESC LIMIT 1")
+    .bind(chatId)
+    .first<WeightRow>();
+}
+
+/**
+ * List a chat's weights from a date on.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param fromDate First local date, inclusive.
+ * @returns The entries, oldest first.
+ */
+export async function weightsSince(
+  db: D1Database,
+  chatId: number,
+  fromDate: string,
+): Promise<WeightRow[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM weights WHERE chat_id = ? AND local_date >= ? ORDER BY local_date")
+    .bind(chatId, fromDate)
+    .all<WeightRow>();
+  return results;
 }

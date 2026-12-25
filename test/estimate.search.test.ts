@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createEstimator, type Estimator, type MealEstimate } from "../src/estimate";
 import type { Recipe } from "../src/recipe";
-import { estimateOf } from "./helpers";
+import { estimateOf, withRemember } from "./helpers";
 import { stubFetch } from "./network";
 
 const meal: MealEstimate = {
@@ -40,7 +40,7 @@ interface Body {
 
 const text = (value: unknown) => ({
   type: "text",
-  text: typeof value === "string" ? value : JSON.stringify(value),
+  text: typeof value === "string" ? value : JSON.stringify(withRemember(value as object)),
 });
 
 const message = (
@@ -480,5 +480,56 @@ describe("the source an answer may claim", () => {
     await expect(
       estimatorWith(true).estimate({ image: { base64: "AQID", mediaType: "image/jpeg" } }),
     ).resolves.toMatchObject({ source: "" });
+  });
+});
+
+describe("what is remembered after a search", () => {
+  const fact = "Always orders the large fries.";
+  const answerWith = (remember: string) => ({
+    type: "text",
+    text: JSON.stringify({ ...meal, remember }),
+  });
+
+  it("is nothing, since text from the web was in front of the model", async () => {
+    stubMessages(() => message([toolUse, toolResult, answerWith(fact)], "end_turn", 1));
+
+    const result = await search();
+
+    expect(result).not.toHaveProperty("remember");
+    expect(result).toMatchObject({ description: meal.description });
+  });
+
+  it("is nothing inside a follow-up answer either", async () => {
+    stubMessages(() =>
+      message(
+        [
+          toolUse,
+          toolResult,
+          {
+            type: "text",
+            text: JSON.stringify({
+              target: "new_meal",
+              estimate: { ...meal, remember: fact },
+            }),
+          },
+        ],
+        "end_turn",
+        1,
+      ),
+    );
+
+    const result = await estimatorWith(true).interpret({
+      text: "a burger",
+      previous: otherMeal,
+      minutesAgo: 5,
+    });
+
+    expect(result.estimate).not.toHaveProperty("remember");
+  });
+
+  it("is kept when the request could search but did not", async () => {
+    stubMessages(() => message([answerWith(fact)]));
+
+    await expect(search()).resolves.toMatchObject({ remember: fact });
   });
 });

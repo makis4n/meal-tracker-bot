@@ -1,7 +1,8 @@
-import type { Targets } from "./db";
+import type { MemoryRow, Targets } from "./db";
 import type { MealEstimate } from "./estimate";
 import type { MealAim } from "./recipe";
 import type { Suggestions } from "./suggest";
+import type { Suggestion } from "./targets";
 
 interface Macros {
   calories: number;
@@ -421,6 +422,86 @@ export function formatWeek(days: { date: string; totals: Macros | null }[]): str
   return lines.join("\n");
 }
 
+const MEMORY_LABELS = { food: "Food", place: "Place", recipes: "Recipes", body: "Body" };
+
+/** A part of what the owner can have the bot remember. */
+export type MemorySection = keyof typeof MEMORY_LABELS;
+
+/**
+ * One stored note with its label.
+ *
+ * @param section Which note.
+ * @param text The note, or null if it is not set.
+ * @returns For example "Place: Stockholm, Sweden".
+ */
+export function formatMemorySection(section: MemorySection, text: string | null): string {
+  return `${MEMORY_LABELS[section]}: ${text || "not set"}`;
+}
+
+/**
+ * Everything the bot remembers, for /memory.
+ *
+ * @param memory The stored row, or null if nothing was ever stored.
+ * @returns The message text.
+ */
+export function formatMemory(memory: Pick<MemoryRow, MemorySection> | null): string {
+  const sections = Object.keys(MEMORY_LABELS) as MemorySection[];
+  return [
+    ...sections.map((section) => formatMemorySection(section, memory?.[section] ?? null)),
+    "",
+    'Change one with /memory food, /memory place, /memory recipes or /memory body, followed by the text. Add "clear" to remove it.',
+  ].join("\n");
+}
+
+/**
+ * Confirmation of a logged weight, compared with an earlier one if there is one.
+ *
+ * @param kg The weight just logged.
+ * @param previous The entry to compare with, or null.
+ * @returns The message text.
+ */
+export function formatWeightLogged(
+  kg: number,
+  previous: { kg: number; local_date: string } | null,
+): string {
+  const logged = `Weight logged: ${grams(kg)} kg.`;
+  if (!previous) return logged;
+  const date = formatDateLabel(previous.local_date);
+  // Rounded before comparing, so that floating-point dust does not count as a change.
+  const change = Math.round((kg - previous.kg) * 10) / 10;
+  if (change === 0) return `${logged} The same as on ${date}.`;
+  const direction = change > 0 ? "up" : "down";
+  return `${logged} That is ${grams(Math.abs(change))} kg ${direction} from ${grams(previous.kg)} kg on ${date}.`;
+}
+
+const GOAL_WORDS = {
+  lose: "losing weight",
+  maintain: "maintaining your weight",
+  gain: "gaining weight",
+};
+const ACTIVITY_WORDS = {
+  sedentary: "mostly sitting",
+  light: "lightly active",
+  moderate: "moderately active",
+  very: "very active",
+};
+
+/**
+ * Reply for /targets.
+ *
+ * @param suggestion Suggested targets and what they were worked out from.
+ * @returns The message text.
+ */
+export function formatTargetSuggestion(suggestion: Suggestion): string {
+  const { calories, protein_g, maintenance, kg, cm, age, activity, goal } = suggestion;
+  return [
+    `Suggested for ${GOAL_WORDS[goal]}: ${kcal(calories)} kcal and ${whole(protein_g)} g protein a day.`,
+    `Maintenance is about ${kcal(maintenance)} kcal, from ${grams(kg)} kg, ${grams(cm)} cm, age ${whole(age)}, ${ACTIVITY_WORDS[activity]}.`,
+    // Typed back as a command, so without thousands separators.
+    `Send /goal ${calories} ${protein_g} to use them. This is a starting estimate from standard formulas, not medical advice.`,
+  ].join("\n");
+}
+
 /**
  * Text for /start and /help, grouped by what the owner wants to do.
  *
@@ -463,5 +544,14 @@ export function helpText(): string {
     "/daily protein - count a saved meal as something you have every day",
     "/summary 2300 - set the time of the daily summary",
     "/summary - turn the summary off or on",
+    "",
+    "<b>What I remember</b>",
+    "/memory - show what you have told me",
+    "/memory food my plates are 27 cm - how you eat and cook, for estimates",
+    "/memory place Stockholm, Sweden - for restaurant lookups",
+    "/memory recipes no pork, air fryer - for recipes",
+    "/memory body 178 cm, 74 kg, 31, male - for /targets",
+    "/weight 74.2 - log your weight",
+    "/targets - suggested daily targets",
   ].join("\n");
 }
