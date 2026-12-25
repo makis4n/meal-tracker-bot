@@ -149,7 +149,7 @@ describe("scheduled", () => {
         url: SEND_URL,
         body: {
           chat_id: OWNER,
-          text: "• Lunch: 600 kcal, 30 g\n\nToday: 600 kcal · 30 g protein",
+          text: "1. Lunch: 600 kcal, 30 g\n\nToday: 600 kcal · 30 g protein",
         },
       },
     ]);

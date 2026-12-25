@@ -67,6 +67,8 @@ const SUMMARY_USAGE =
 const GOAL_USAGE = "Usage: /goal <kcal 500-10000> <protein 10-500>";
 const SAVE_USAGE =
   "Usage: /save <name> (up to 40 characters, not just a number), as a reply to an estimate or a recipe, or right after one.";
+const UNDO_USAGE =
+  "Usage: /undo removes the last meal. /undo 2 removes meal 2 in today's /today list.";
 const FORGET_USAGE = "Usage: /forget <number or name>";
 const RECIPE_USAGE =
   'Usage: /recipe kimchi fried rice 840g chicken breast. Add "4 portions" or "600 kcal each" to choose the portion size.';
@@ -233,6 +235,33 @@ async function handleCommand(
       return;
     }
     case "undo": {
+      const removedLine = (meal: store.MealRow) =>
+        `Removed: ${meal.description} (${Math.round(meal.calories)} kcal, ${meal.protein_g} g protein).`;
+      const [arg, ...rest] = command.args;
+      if (arg !== undefined) {
+        // A number is a place in today's /today list.
+        const place = rest.length === 0 ? parseMealNumber(arg) : null;
+        if (place === null) {
+          await send(UNDO_USAGE);
+          return;
+        }
+        const meal = (await store.mealsForDate(db, chatId, today))[place - 1];
+        if (!meal) {
+          await send(`No meal number ${place} today. Send /today for the list.`);
+          return;
+        }
+        await store.deleteMeal(db, meal.id);
+        // The rest of the list is shown, because the meals after this one have moved up.
+        await send(
+          `${removedLine(meal)}\n\n` +
+            formatDaySummary(
+              await store.mealsForDate(db, chatId, today),
+              await store.totalsForDate(db, chatId, today),
+              await store.getTargets(db, chatId),
+            ),
+        );
+        return;
+      }
       const removed = await store.deleteLatestMeal(db, chatId);
       if (!removed) {
         await send("Nothing to undo.");
@@ -241,7 +270,7 @@ async function handleCommand(
       const totals = await store.totalsForDate(db, chatId, removed.local_date);
       const targets = await store.getTargets(db, chatId);
       await send(
-        `Removed: ${removed.description} (${Math.round(removed.calories)} kcal, ${removed.protein_g} g protein).\n\n` +
+        `${removedLine(removed)}\n\n` +
           formatTotalsLine(dayLabel(removed.local_date, today), totals, targets),
       );
       return;

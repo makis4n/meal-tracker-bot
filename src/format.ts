@@ -182,8 +182,10 @@ export function formatDaySummary(
   totals: Macros,
   targets: Targets | null,
 ): string {
+  // Numbered, so that /undo can name a meal by its place in this list.
   const lines = meals.map(
-    (meal) => `• ${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g`,
+    (meal, index) =>
+      `${index + 1}. ${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g`,
   );
   return [
     ...(lines.length > 0 ? lines : ["Nothing logged today."]),
@@ -352,7 +354,7 @@ export function helpText(): string {
     "",
     "<b>Fix a mistake</b>",
     "Send the correction as your next message, or reply to the estimate.",
-    "/undo - remove the last meal",
+    "/undo - remove the last meal, or /undo 2 for meal 2 in /today",
     "",
     "<b>See your day</b>",
     "/today - today's meals and totals",

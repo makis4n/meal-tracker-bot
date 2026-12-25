@@ -88,6 +88,7 @@ npx wrangler secret put ALLOWED_USER_ID
 | `/today` | Today's meals and totals |
 | `/week` | The last 7 days and their average |
 | `/undo` | Remove the last logged meal |
+| `/undo 2` | Remove meal 2 in today's `/today` list. The reply shows the list again, since later meals move up |
 | `/save breakfast` | Save the last meal, or the one you reply to, under a name (up to 40 characters, not just a number). It gets the next number; saving the same name again keeps its number |
 | `/recipe kimchi fried rice 840g chicken breast` | A recipe with portions sized to your targets. Reply `/save <name>` to keep one portion |
 | `/meals` | List your saved meals with their numbers |

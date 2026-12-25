@@ -265,11 +265,21 @@ export async function getLatestMeal(db: D1Database, chatId: number): Promise<Mea
 export async function deleteLatestMeal(db: D1Database, chatId: number): Promise<MealRow | null> {
   const meal = await getLatestMeal(db, chatId);
   if (!meal) return null;
-  await db.batch([
-    db.prepare("DELETE FROM meal_messages WHERE meal_id = ?").bind(meal.id),
-    db.prepare("DELETE FROM meals WHERE id = ?").bind(meal.id),
-  ]);
+  await deleteMeal(db, meal.id);
   return meal;
+}
+
+/**
+ * Delete one meal, with its message links.
+ *
+ * @param db Database.
+ * @param id Meal id.
+ */
+export async function deleteMeal(db: D1Database, id: number): Promise<void> {
+  await db.batch([
+    db.prepare("DELETE FROM meal_messages WHERE meal_id = ?").bind(id),
+    db.prepare("DELETE FROM meals WHERE id = ?").bind(id),
+  ]);
 }
 
 /**

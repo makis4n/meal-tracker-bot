@@ -58,7 +58,7 @@ describe("/today", () => {
     await bot.send({ text: "/today" });
 
     expect(bot.telegram.lastText).toBe(
-      "• Breakfast: 300 kcal, 15 g\n• Lunch: 600 kcal, 30.5 g\n\nToday: 900 kcal · 45.5 g protein",
+      "1. Breakfast: 300 kcal, 15 g\n2. Lunch: 600 kcal, 30.5 g\n\nToday: 900 kcal · 45.5 g protein",
     );
   });
 
@@ -132,6 +132,104 @@ describe("/goal", () => {
 
     expect(telegram.lastText).toBe(GOAL_USAGE);
     expect(await targets()).toEqual([{ calories: 1800, protein_g: 100 }]);
+  });
+});
+
+describe("/undo with a number from /today", () => {
+  const USAGE = "Usage: /undo removes the last meal. /undo 2 removes meal 2 in today's /today list.";
+
+  /** Breakfast, lunch and dinner today, logged in that order. */
+  async function threeMeals() {
+    const bot = createBot();
+    await log(bot, "Breakfast", 300, 15, "2026-12-21T07:00:00Z");
+    await log(bot, "Lunch", 600, 30, "2026-12-21T11:00:00Z");
+    await log(bot, "Dinner", 800, 45, "2026-12-21T17:00:00Z");
+    return bot;
+  }
+  const evening = at("2026-12-21T19:00:00Z");
+
+  it("removes that meal with its message links and shows the list again, renumbered", async () => {
+    const bot = await threeMeals();
+    const [breakfast, , dinner] = await meals();
+
+    await bot.send({ text: "/undo 2", date: evening });
+
+    expect(await meals()).toEqual([breakfast, dinner]);
+    expect(new Set((await links()).map((l) => l.meal_id))).toEqual(
+      new Set([breakfast!.id, dinner!.id]),
+    );
+    expect(bot.telegram.lastText).toBe(
+      [
+        "Removed: Lunch (600 kcal, 30 g protein).",
+        "",
+        "1. Breakfast: 300 kcal, 15 g",
+        "2. Dinner: 800 kcal, 45 g",
+        "",
+        "Today: 1,100 kcal · 60 g protein",
+      ].join("\n"),
+    );
+  });
+
+  it("goes by the order shown in /today, not the order meals were logged in", async () => {
+    const bot = createBot();
+    await log(bot, "Dinner", 800, 45, "2026-12-21T17:00:00Z");
+    // Logged afterwards, but eaten earlier, so /today lists it first.
+    await log(bot, "Breakfast", 300, 15, "2026-12-21T07:00:00Z");
+
+    await bot.send({ text: "/undo 1", date: evening });
+
+    expect(await meals()).toMatchObject([{ description: "Dinner" }]);
+  });
+
+  it("says so for the only meal of the day, leaving an empty list", async () => {
+    const bot = createBot();
+    await log(bot, "Lunch", 600, 30);
+
+    await bot.send({ text: "/undo 1" });
+
+    expect(bot.telegram.lastText).toBe(
+      "Removed: Lunch (600 kcal, 30 g protein).\n\nNothing logged today.\n\nToday: 0 kcal · 0 g protein",
+    );
+    expect(await meals()).toEqual([]);
+  });
+
+  it("refuses a number that is not in today's list and removes nothing", async () => {
+    const bot = await threeMeals();
+
+    await bot.send({ text: "/undo 4", date: evening });
+
+    expect(bot.telegram.lastText).toBe("No meal number 4 today. Send /today for the list.");
+    expect(await meals()).toHaveLength(3);
+  });
+
+  it("does not reach a meal from another day", async () => {
+    const bot = createBot();
+    await log(bot, "Yesterday's dinner", 700, 40, "2026-12-20T18:00:00Z");
+
+    await bot.send({ text: "/undo 1" });
+
+    expect(bot.telegram.lastText).toBe("No meal number 1 today. Send /today for the list.");
+    expect(await meals()).toHaveLength(1);
+  });
+
+  it.each(["0", "two", "1.5", "-1", "1 2", "12345"])(
+    "answers /undo %s with the usage line and removes nothing",
+    async (arg) => {
+      const bot = await threeMeals();
+
+      await bot.send({ text: `/undo ${arg}`, date: evening });
+
+      expect(bot.telegram.lastText).toBe(USAGE);
+      expect(await meals()).toHaveLength(3);
+    },
+  );
+
+  it("still removes the last logged meal when sent without a number", async () => {
+    const bot = await threeMeals();
+
+    await bot.send({ text: "/undo", date: evening });
+
+    expect((await meals()).map((m) => m.description)).toEqual(["Breakfast", "Lunch"]);
   });
 });
 
