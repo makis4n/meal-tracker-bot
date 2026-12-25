@@ -169,7 +169,7 @@ describe("buildExport", () => {
     ...fields,
   });
 
-  it("sums a day before rounding, so it matches /today", () => {
+  it("sums a day before rounding", () => {
     const [, days] = buildExport(
       [meal({ calories: 100.4, protein_g: 10.4 }), meal({ calories: 100.4, protein_g: 10.4 })],
       ZONE,
