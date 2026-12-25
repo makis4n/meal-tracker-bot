@@ -131,7 +131,7 @@ export function formatCheckReply(input: {
     ...mealLines(input.meal),
     "",
     formatTotalsLine("Not logged. With it, today would be", input.totals, input.targets),
-    'Reply "log it" to log it.',
+    'Send "log it" to log it.',
   ].join("\n");
 }
 
@@ -170,7 +170,7 @@ export function formatSuggestions(input: {
             : "~ marks an estimate; the others are published figures.",
         ]),
     ...(suggestions.note ? [suggestions.note] : []),
-    "To log an option, reply with its number, for example 1.",
+    "To log an option, send its number, for example 1.",
   ].join("\n");
 }
 

@@ -17,9 +17,9 @@ import {
   STRANGER,
 } from "./helpers";
 
-const CHECK_HINT = 'To log that meal, reply "log it". To check something else, send /check again.';
-const OPTION_HINT = "To log one of these, reply with its number.";
-const WHICH = "Which one? Reply with its number.";
+const CHECK_HINT = 'To log that meal, send "log it". To check something else, send /check again.';
+const OPTION_HINT = "To log one of these, send its number.";
+const WHICH = "Which one? Send its number.";
 const ALREADY = "That one is already logged.";
 const NOTHING = "There is nothing to log. Use /check first, or describe what you ate.";
 const NO_MEAL_TO_CORRECT =
@@ -449,7 +449,19 @@ describe("choosing a suggested option", () => {
     expect(calls(bot)).toEqual(before);
   });
 
-  it("takes a plain bare number as a saved meal's", async () => {
+  it("takes a plain bare number as an option right after the suggestions", async () => {
+    const bot = createBot();
+    await suggest(bot);
+    const before = calls(bot);
+
+    await bot.send({ text: "2" });
+
+    expect(await meals()).toMatchObject([{ description: "Chicken salad", user_text: "2" }]);
+    expect(calls(bot)).toEqual(before);
+  });
+
+  /** Two saved meals, numbered 1 (shake) and 2 (oats), then the suggestions. */
+  async function savedThenSuggested() {
     const bot = createBot();
     bot.estimator.willReturn(estimateOf("Shake", 150, 30), estimateOf("Oats", 300, 10));
     await bot.send({ photo });
@@ -457,20 +469,53 @@ describe("choosing a suggested option", () => {
     await bot.send({ photo });
     await bot.send({ text: "/save oats" });
     await suggest(bot);
+    return bot;
+  }
+
+  it("prefers the option to a saved meal with the same number right after the suggestions", async () => {
+    const bot = await savedThenSuggested();
 
     await bot.send({ text: "2" });
+
+    expect(await descriptions()).toEqual(["Shake", "Oats", "Chicken salad"]);
+  });
+
+  it("goes back to saved meals once an option is logged", async () => {
+    const bot = await savedThenSuggested();
+    await bot.send({ text: "2" });
+
+    await bot.send({ text: "2" });
+
+    expect(await descriptions()).toEqual(["Shake", "Oats", "Chicken salad", "Oats"]);
+  });
+
+  it("takes a plain bare number as a saved meal an hour after the suggestions", async () => {
+    const bot = await savedThenSuggested();
+
+    await bot.send({ text: "2", date: NOON + 3601 });
 
     expect(await descriptions()).toEqual(["Shake", "Oats", "Oats"]);
   });
 
-  it("estimates a plain bare number when no saved meal has it", async () => {
+  it("takes a plain bare number as a saved meal after a check, which has no options", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(estimateOf("Shake", 150, 30));
+    await bot.send({ photo });
+    await bot.send({ text: "/save shake" });
+    await check(bot);
+
+    await bot.send({ text: "1" });
+
+    expect(await descriptions()).toEqual(["Shake", "Shake"]);
+  });
+
+  it("says so for a plain number that is not one of the options", async () => {
     const bot = createBot();
     await suggest(bot);
-    bot.estimator.willReturn(notAMeal);
 
-    await bot.send({ text: "2" });
+    await bot.send({ text: "5" });
 
-    expect(bot.estimator.estimates).toEqual([{ text: "2" }]);
+    expect(bot.telegram.lastText).toBe("There is no option 5. Send a number from 1 to 3.");
     expect(await meals()).toEqual([]);
   });
 
@@ -480,7 +525,7 @@ describe("choosing a suggested option", () => {
 
     await bot.send({ text, reply_to_message: bot.replyTo(answer) });
 
-    expect(bot.telegram.lastText).toBe("There is no option 5. Reply with a number from 1 to 3.");
+    expect(bot.telegram.lastText).toBe("There is no option 5. Send a number from 1 to 3.");
     expect(await meals()).toEqual([]);
   });
 
@@ -490,7 +535,7 @@ describe("choosing a suggested option", () => {
 
     await bot.send({ text: "log 5" });
 
-    expect(bot.telegram.lastText).toBe("There is no option 5. Reply with a number from 1 to 3.");
+    expect(bot.telegram.lastText).toBe("There is no option 5. Send a number from 1 to 3.");
     expect(await meals()).toEqual([]);
   });
 
@@ -511,7 +556,7 @@ describe("choosing a suggested option", () => {
 
     await bot.send({ text: "5", reply_to_message: bot.replyTo(answer) });
 
-    expect(bot.telegram.lastText).toBe("There is no option 5. Reply with a number from 1 to 4.");
+    expect(bot.telegram.lastText).toBe("There is no option 5. Send a number from 1 to 4.");
     expect(await meals()).toEqual([]);
   });
 

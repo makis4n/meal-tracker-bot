@@ -19,7 +19,7 @@ const FAILED = "Couldn't estimate that one. Try again, or add a caption with wha
 const UNREADABLE = "I can't read that file. Send it as a photo instead.";
 const IN_CAPTION =
   "Commands don't work as a photo caption. Send the command as a text message, or send the photo with a normal caption.";
-const REPLY_HINT = 'To log that meal, reply "log it". To check something else, send /check again.';
+const REPLY_HINT = 'To log that meal, send "log it". To check something else, send /check again.';
 
 const photo = [{ file_id: "p1", width: 800, height: 600 }];
 const image = { base64: "AQID", mediaType: "image/png" };
@@ -90,7 +90,7 @@ describe("/check as text", () => {
         "Confidence: medium.",
         "",
         "Not logged. With it, today would be: 1,550 / 1,950 kcal · 85 / 150 g protein",
-        'Reply "log it" to log it.',
+        'Send "log it" to log it.',
       ].join("\n"),
     );
   });
@@ -109,7 +109,7 @@ describe("/check as text", () => {
         "Confidence: high. Oil is a guess.",
         "",
         "Not logged. With it, today would be: 508 kcal · 51.6 g protein",
-        'Reply "log it" to log it.',
+        'Send "log it" to log it.',
       ].join("\n"),
     );
   });

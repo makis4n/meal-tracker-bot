@@ -625,7 +625,7 @@ describe("formatCheckReply", () => {
         "Confidence: low. Size is a guess.",
         "",
         "Not logged. With it, today would be: 1,550 / 1,950 kcal · 85 / 150 g protein",
-        'Reply "log it" to log it.',
+        'Send "log it" to log it.',
       ].join("\n"),
     );
   });
@@ -649,7 +649,7 @@ describe("formatSuggestions", () => {
       budget,
     }).split("\n");
   const PUBLISHED = "1. Salad: 450 kcal, 38 g protein. Lean.";
-  const LAST = "To log an option, reply with its number, for example 1.";
+  const LAST = "To log an option, send its number, for example 1.";
 
   it("shows the budget in the heading, with a thousands separator", () => {
     expect(format({}, { calories: 1200, protein_g: 50 })[0]).toBe(

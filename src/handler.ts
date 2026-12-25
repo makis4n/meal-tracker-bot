@@ -72,10 +72,10 @@ const NO_MEAL_TO_CORRECT =
   "That message isn't tied to a logged meal. To log something new, send it without replying.";
 const ALREADY_LOGGED = "That one is already logged.";
 const CHECK_REPLY_HINT =
-  'To log that meal, reply "log it". To check something else, send /check again.';
+  'To log that meal, send "log it". To check something else, send /check again.';
 const NOTHING_TO_LOG = "There is nothing to log. Use /check first, or describe what you ate.";
-const WHICH_OPTION = "Which one? Reply with its number.";
-const OPTION_REPLY_HINT = "To log one of these, reply with its number.";
+const WHICH_OPTION = "Which one? Send its number.";
+const OPTION_REPLY_HINT = "To log one of these, send its number.";
 const UNREADABLE_FILE = "I can't read that file. Send it as a photo instead.";
 const CHECK_USAGE = "Usage: /check mcspicy meal upsize, or send a photo with /check as its caption.";
 const SUGGEST_USAGE = "Usage: /suggest mcdonalds";
@@ -161,6 +161,15 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
     }
   } else if (message.text) {
     if (!message.reply_to_message) {
+      // Right after a suggestion, a number on its own picks one of its options. At any other
+      // time it means a saved meal, as below.
+      if (
+        parseOptionChoice(message.text, true) !== null &&
+        (await suggestionIsCurrent(chatId, message.date, deps)) &&
+        (await logFromAside(message.text, message, deps, true))
+      ) {
+        return;
+      }
       // Before the follow-up check, so a saved name sent right after a meal is not a correction.
       const name = normaliseMealName(message.text);
       let saved = name === null ? null : await store.getSavedMeal(deps.db, chatId, name);
@@ -260,6 +269,17 @@ async function replyWithoutTarget(
 }
 
 /**
+ * Whether the last thing the owner did was get suggestions: within the hour, and with no
+ * meal or recipe stored since (storing one clears the marker).
+ */
+async function suggestionIsCurrent(chatId: number, now: number, deps: Deps): Promise<boolean> {
+  const marker = (await store.getChatSettings(deps.db, chatId))?.last_aside_at ?? null;
+  if (marker === null || now - marker < 0 || now - marker > FOLLOW_UP_WINDOW_SECONDS) return false;
+  const row = await store.getLatestAside(deps.db, chatId);
+  return row !== null && readAside(row)?.kind === "suggest";
+}
+
+/**
  * Handle a message that asks to log what the last /check or /suggest showed: "log it", or
  * "log 2" for a suggested option. Returns false, having done nothing, for any other text.
  * It goes by the last check or suggestion of the past hour, whether or not a meal was logged
@@ -325,7 +345,7 @@ async function logOption(
     const offered =
       options.length === 1
         ? "The only option is 1."
-        : `Reply with a number from 1 to ${options.length}.`;
+        : `Send a number from 1 to ${options.length}.`;
     await reply(message, `There is no option ${choice}. ${offered}`, deps);
     return;
   }

@@ -99,7 +99,7 @@ describe("/suggest", () => {
         "2. Chicken salad: ~450 kcal, ~38 g protein. Most protein for the calories.",
         "",
         "~ marks an estimate; the others are published figures.",
-        "To log an option, reply with its number, for example 1.",
+        "To log an option, send its number, for example 1.",
       ].join("\n"),
     );
   });
