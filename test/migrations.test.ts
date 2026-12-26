@@ -186,3 +186,26 @@ describe("0016_corrections_and_albums", () => {
     expect(await rows("SELECT * FROM album_photos")).toEqual([]);
   });
 });
+
+describe("0017_message_text", () => {
+  it("leaves the text of existing messages unknown", async () => {
+    const split = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0017_"));
+    expect(split).toBeGreaterThan(0);
+    await reset();
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split));
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO meals (id, chat_id, local_date, logged_at, source, description, calories,
+           protein_g, confidence, items_json)
+         VALUES (7, 1, '2026-12-21', 0, 'text', 'Stew', 500, 30, 'medium', '[]')`,
+      ),
+      env.DB.prepare("INSERT INTO meal_messages (chat_id, message_id, meal_id) VALUES (1, 2, 7)"),
+    ]);
+
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split + 1));
+
+    expect(await rows("SELECT * FROM meal_messages")).toEqual([
+      { chat_id: 1, message_id: 2, meal_id: 7, text: null },
+    ]);
+  });
+});

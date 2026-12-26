@@ -197,12 +197,15 @@ describe("after a /check", () => {
   ])("changes the check on a reply to %s, and logs it as last shown", async (_label, target) => {
     const bot = await checkedAfterLunch();
     const before = await meals();
-    bot.estimator.willReturn(estimateOf("Burger, no fries", 450, 40));
+    bot.estimator.willInterpret({
+      target: "previous_meal",
+      estimate: estimateOf("Burger, no fries", 450, 40),
+    });
 
     await bot.send({ text: "no fries", reply_to_message: bot.replyTo(target) });
 
-    expect(bot.estimator.revisions).toMatchObject([
-      { previous: { description: "Burger" }, correction: "no fries" },
+    expect(bot.estimator.interpretations).toMatchObject([
+      { previous: { description: "Burger" }, text: "no fries", checked: true },
     ]);
     expect(bot.telegram.lastText).toContain("Burger, no fries: 450 kcal");
     expect(bot.telegram.lastText).toContain("Not logged. Today with it: 1,350 kcal");
@@ -217,13 +220,59 @@ describe("after a /check", () => {
 
   it("keeps the check when a reply to it makes no sense", async () => {
     const bot = await checkedAfterLunch();
-    bot.estimator.willReturn(notAMeal);
+    bot.estimator.willInterpret({ target: "new_meal", estimate: notAMeal });
 
     await bot.send({ text: "hello", reply_to_message: bot.replyTo(1001) });
     expect(bot.telegram.lastText).toBe(REPLY_HINT);
 
     await bot.send({ text: "log it" });
     expect((await meals()).at(-1)).toMatchObject({ description: "Burger" });
+  });
+
+  it("corrects the meal once the check is logged, also in a reply to the check", async () => {
+    const bot = await checkedAfterLunch();
+    await bot.send({ text: "log it" });
+    bot.estimator.willReturn(estimateOf("Burger, no fries", 450, 40));
+
+    await bot.send({ text: "no fries", reply_to_message: bot.replyTo(1001) });
+
+    expect((await meals()).map((m) => m.calories)).toEqual([900, 450]);
+    expect(bot.telegram.lastText).toMatch(/^Updated your earlier meal\./);
+  });
+
+  it.each([
+    ["a plain message", {}],
+    ["a reply", { reply: true }],
+  ])("logs what was checked when %s says it was eaten, and only once", async (_label, how) => {
+    const bot = await checkedAfterLunch();
+    bot.estimator.willInterpret({
+      target: "ate_checked",
+      estimate: estimateOf("Burger, no fries", 450, 40),
+    });
+
+    await bot.send({
+      text: "had it without the fries",
+      ...("reply" in how ? { reply_to_message: bot.replyTo(1001) } : {}),
+    });
+
+    expect((await meals()).map((m) => m.description)).toEqual(["Lunch", "Burger, no fries"]);
+    await bot.send({ text: "log it" });
+    expect(bot.telegram.lastText).toBe("That one is already logged.");
+    expect(await meals()).toHaveLength(2);
+  });
+
+  it("keeps the day that was named for it", async () => {
+    const bot = await checkedAfterLunch();
+    bot.estimator.willInterpret({
+      target: "previous_meal",
+      estimate: { ...estimateOf("Burger", 650, 45), days_ago: 1 },
+    });
+
+    await bot.send({ text: "for yesterday" });
+    expect(bot.telegram.lastText).toContain("Not logged. Sun 20 Dec with it: 650 kcal");
+    await bot.send({ text: "log it" });
+
+    expect((await meals()).at(-1)).toMatchObject({ description: "Burger", local_date: "2026-12-20" });
   });
 
   it("changes the check on a plain message about it", async () => {

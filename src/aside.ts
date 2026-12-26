@@ -8,6 +8,8 @@ const CheckPayloadSchema = z.object({
   // As the meal would have had them if it had been logged instead of checked.
   source: z.enum(["photo", "text"]),
   user_text: z.string().nullable(),
+  // The day it was eaten, YYYY-MM-DD, if the owner named one.
+  day: z.string().optional(),
 });
 
 const SuggestPayloadSchema = z.object({

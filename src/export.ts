@@ -1,6 +1,6 @@
 import type { MealRow, WeightRow } from "./db";
 import { sumIfKnown } from "./nutrition";
-import { mealDate } from "./time";
+import { localDate, mealDate } from "./time";
 
 /** The columns of a meal that an export uses. */
 export type ExportMeal = Pick<
@@ -91,7 +91,8 @@ export function buildExport(meals: ExportMeal[], timeZone: string): [ExportFile,
         ["Date", "Time", "Meal", ...NUTRITION_HEADERS],
         ...meals.map((meal) => [
           meal.local_date,
-          mealDate(meal.logged_at, timeZone) === meal.local_date
+          // By the calendar too: until days ran from 04:00, that is how meals were dated.
+          [mealDate, localDate].some((day) => day(meal.logged_at, timeZone) === meal.local_date)
             ? clock.format(meal.logged_at * 1000)
             : "",
           textCell(meal.description),

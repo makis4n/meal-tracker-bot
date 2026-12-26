@@ -117,8 +117,8 @@ export const LIGHT_MEAL_CALORIES = 300;
 /** What a meal eaten out now should come to. */
 export interface MealBudget {
   budget: PortionAim;
-  /** Set when the budget is a light meal because this many calories (or fewer than 0) are left. */
-  lightBecauseLeft: number | null;
+  /** Whether it is a light meal because too little is left for more. */
+  isLight: boolean;
 }
 
 /**
@@ -142,12 +142,12 @@ export function mealBudget(input: {
   const protein_g = Math.max(0, Math.round(left.protein_g));
   if (calories < LIGHT_MEAL_CALORIES) {
     const light = { calories: LIGHT_MEAL_CALORIES, protein_g: Math.min(aim.protein_g, protein_g) };
-    return { budget: light, lightBecauseLeft: calories };
+    return { budget: light, isLight: true };
   }
-  if (isLastMeal) return { budget: { calories, protein_g }, lightBecauseLeft: null };
+  if (isLastMeal) return { budget: { calories, protein_g }, isLight: false };
   return {
     budget: { calories: Math.min(aim.calories, calories), protein_g: aim.protein_g },
-    lightBecauseLeft: null,
+    isLight: false,
   };
 }
 

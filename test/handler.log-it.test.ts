@@ -190,12 +190,12 @@ describe('"log it" after /check', () => {
       const bot = createBot();
       const answer = await check(bot);
       const before = { rows: await rowCounts() };
-      bot.estimator.willReturn(notAMeal);
+      bot.estimator.willInterpret({ target: "new_meal", estimate: notAMeal });
 
       await bot.send({ text, reply_to_message: bot.replyTo(answer) });
 
       expect(bot.telegram.lastText).toBe(CHECK_HINT);
-      expect(bot.estimator.revisions).toMatchObject([{ correction: text }]);
+      expect(bot.estimator.interpretations).toMatchObject([{ text, checked: true }]);
       expect(await rowCounts()).toEqual({
         ...before.rows,
         processed_updates: before.rows.processed_updates! + 1,

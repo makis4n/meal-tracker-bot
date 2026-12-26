@@ -9,6 +9,7 @@ import {
   parseMealNumber,
   parseOptionChoice,
   parseWeight,
+  isOnlyGoal,
   parseGoalNumbers,
   parseMultiple,
 } from "./commands";
@@ -47,6 +48,7 @@ import {
   helpText,
   shownOptions,
   type MemorySection,
+  type LightReason,
 } from "./format";
 import { addFact, cleanFact, NOTE_LIMIT, noteIsFull } from "./learn";
 import { sumIfKnown } from "./nutrition";
@@ -56,7 +58,6 @@ import {
   aimError,
   mealAim,
   mealBudget,
-  type MealBudget,
   portionRecipe,
   type MealAim,
   type PortionAim,
@@ -205,9 +206,8 @@ const WEIGHT_COMPARE_DAYS = 14;
  */
 export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<void> {
   const isEdit = !update.message && update.edited_message !== undefined;
-  const edited = update.edited_message;
-  const message =
-    update.message ?? (edited && { ...edited, date: edited.edit_date ?? edited.date });
+  // An edited message keeps the date it was sent on, which "yesterday" in it goes by.
+  const message = update.message ?? update.edited_message;
   if (!message) return;
   const chatId = message.chat.id;
   const command = message.text?.startsWith("/") ? parseCommand(message.text) : null;
@@ -382,43 +382,77 @@ async function handleEdit(message: TelegramMessage, deps: Deps): Promise<void> {
     await reply(message, EDIT_NOT_FOLLOWED, deps);
     return;
   }
+  const before =
+    (await store.linkedText(deps.db, message.chat.id, message.message_id)) ?? meal.user_text;
   // Telegram also reports edits that change nothing in the text.
-  if (meal.user_text?.trim() === text) return;
-  await correctMeal(meal, `I edited my message about this meal. It now says: ${text}`, message, deps);
+  if (before?.trim() === text) return;
+  const said = before ? `It said: "${before}". ` : "";
+  await correctMeal(
+    meal,
+    `I edited my message about this meal. ${said}It now says: "${text}"`,
+    message,
+    deps,
+  );
 }
 
 /**
- * Handle plain text sent after a /check or /suggest. After a check it may change what was
- * checked ("double chicken"), which gives a new check. Anything else is a meal of its own.
+ * Handle plain text sent after a /check or /suggest. After a check it may be about what was
+ * checked. Anything else is a meal of its own.
  */
 async function handleAfterAside(text: string, message: TelegramMessage, deps: Deps): Promise<void> {
   const row = await store.getLatestAside(deps.db, message.chat.id);
   const aside = row && row.meal_id === null ? readAside(row) : null;
-  if (!row || aside?.kind !== "check") {
-    await logText(text, message, deps);
-    return;
-  }
+  if (row && aside?.kind === "check") await followUpCheck(row, aside, text, false, message, deps);
+  else await logText(text, message, deps);
+}
+
+/**
+ * Handle text about a check that is not logged: a change to it ("double chicken") gives a new
+ * check, and having eaten it logs it. `isReply` is for a reply to the check, in which other food
+ * is not expected.
+ */
+async function followUpCheck(
+  row: store.AsideRow,
+  check: CheckPayload,
+  text: string,
+  isReply: boolean,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
   const result = await tryEstimate(message, deps, () =>
     deps.estimator.interpret({
       text,
-      previous: aside.estimate,
+      previous: check.estimate,
       minutesAgo: Math.round((message.date - row.created_at) / 60),
       checked: true,
     }),
   );
   if (!result) return;
-  if (result.estimate.is_meal && result.target === "previous_meal") {
-    await showCheck(result.estimate, changedCheck(aside, text), message, deps);
-    return;
+  const { target, estimate } = result;
+  if (isReply && (target === "new_meal" || !estimate.is_meal)) {
+    await reply(message, CHECK_REPLY_HINT, deps);
+  } else if (estimate.is_meal && target === "previous_meal") {
+    await showCheck(estimate, changedCheck(check, text), message, deps);
+  } else if (estimate.is_meal && target === "ate_checked") {
+    const { source, user_text } = changedCheck(check, text);
+    // Marked, so that a "log it" after this does not log it again.
+    const onStored = (mealId: number) => store.markAsideLogged(deps.db, row.id, mealId);
+    const day = estimate.days_ago === undefined ? check.day : undefined;
+    await logMeal(estimate, source, user_text, message, deps, NOT_A_MEAL, onStored, day);
+  } else {
+    await logMeal(estimate, "text", text, message, deps);
   }
-  await logMeal(result.estimate, "text", text, message, deps);
-  if (result.estimate.is_meal) await learn("food", result.estimate.remember, message, deps);
+  if (estimate.is_meal) await learn("food", estimate.remember, message, deps);
 }
 
 /** What to log a check as after a change to it was asked for. */
-function changedCheck(check: CheckPayload, change: string): Pick<CheckPayload, "source" | "user_text"> {
-  return { source: check.source, user_text: [check.user_text, change].filter(Boolean).join("; ") };
+function changedCheck(check: CheckPayload, change: string): LogAs {
+  const user_text = [check.user_text, change].filter(Boolean).join("; ");
+  return { source: check.source, user_text, ...(check.day ? { day: check.day } : {}) };
 }
+
+/** What a check is logged as, besides its estimate. */
+type LogAs = Omit<CheckPayload, "estimate">;
 
 /**
  * Handle a text reply to a message that is neither a meal's nor a recipe's: it can only log
@@ -443,11 +477,10 @@ async function replyWithoutTarget(
       await logCheck(row, aside, message, deps);
       return;
     }
-    const estimate = await tryEstimate(message, deps, () =>
-      deps.estimator.revise(aside.estimate, text),
-    );
-    if (estimate?.is_meal) await showCheck(estimate, changedCheck(aside, text), message, deps);
-    else if (estimate) await reply(message, CHECK_REPLY_HINT, deps);
+    // Once logged, it is the meal that a change is about.
+    const meal = row.meal_id === null ? null : await store.getMeal(deps.db, row.meal_id);
+    if (meal) await correctMeal(meal, text, message, deps);
+    else await followUpCheck(row, aside, text, true, message, deps);
   } else {
     const choice = parseOptionChoice(text);
     if (choice !== null) await logOption(aside, choice, message, deps);
@@ -505,7 +538,7 @@ async function logFromAside(
 /** Log a checked meal with the numbers that were shown, once. */
 async function logCheck(
   row: store.AsideRow,
-  { estimate, source, user_text }: CheckPayload,
+  { estimate, source, user_text, day }: CheckPayload,
   message: TelegramMessage,
   deps: Deps,
 ): Promise<void> {
@@ -515,9 +548,8 @@ async function logCheck(
   }
   // Marked as soon as the meal is stored, so a reply that fails to send cannot lead to a
   // second copy.
-  await logMeal(estimate, source, user_text, message, deps, NOT_A_MEAL, (mealId) =>
-    store.markAsideLogged(deps.db, row.id, mealId),
-  );
+  const onStored = (mealId: number) => store.markAsideLogged(deps.db, row.id, mealId);
+  await logMeal(estimate, source, user_text, message, deps, NOT_A_MEAL, onStored, day);
 }
 
 /** Log one of the suggested options, by its number in the answer. */
@@ -666,10 +698,13 @@ async function addPhotoToMeal(
     await replyAbout(meal, PHOTO_NOT_ADDED, message, deps);
     return;
   }
-  const { remember: _remember, days_ago: _day, ...estimate } = answer;
+  const { remember: _remember, days_ago, ...estimate } = answer;
   const values = mealValues(estimate);
+  // The caption that names the day may come with a later photo.
+  const date = days_ago ? eatenOn(days_ago, message, deps) : meal.local_date;
   await store.updateMeal(deps.db, meal.id, values);
-  await replyWithEstimate(meal.id, estimate, values, meal.local_date, message, deps, "photo");
+  await store.moveMeal(deps.db, meal.id, date);
+  await replyWithEstimate(meal.id, estimate, values, date, message, deps, "photo");
 }
 
 /** Reply with a text about a meal, so that a reply to it or to the message corrects the meal. */
@@ -752,8 +787,8 @@ async function logLatestRecipe(
 }
 
 /**
- * What happened after a recipe that a message may be about: the meals of today that it may
- * correct, newest first, or a meal that was checked last. A meal of another day is only
+ * What happened after a recipe that a message may be about: the meals logged today that it may
+ * correct, newest first, or a meal that was checked last. A meal logged on another day is only
  * corrected by a reply to it.
  */
 async function sinceRecipe(
@@ -763,8 +798,11 @@ async function sinceRecipe(
 ): Promise<{ meals: store.MealRow[]; checked: string | null }> {
   const { db, config } = deps;
   const chatId = message.chat.id;
-  const today = await store.mealsForDate(db, chatId, mealDate(message.date, config.timeZone));
-  const meals = today.filter((meal) => meal.logged_at > recipe.created_at).reverse();
+  const today = mealDate(message.date, config.timeZone);
+  // By when they were logged: one just logged for yesterday can be what a correction is about.
+  const meals = (await store.mealsLoggedAfter(db, chatId, recipe.created_at)).filter(
+    (meal) => mealDate(meal.logged_at, config.timeZone) === today,
+  );
   const row = await store.getLatestAside(db, chatId);
   const isLast =
     row !== null &&
@@ -918,8 +956,10 @@ async function handleCommand(
         const date = addDays(from, i);
         return { date, totals: byDate.get(date) ?? null };
       });
-      const weights = await store.weightsSince(db, chatId, addDays(today, 1 - WEIGHT_COMPARE_DAYS));
-      await send(formatWeek(days, weightTrend(weights, today)));
+      // Weights are dated by the calendar.
+      const date = localDate(message.date, config.timeZone);
+      const weights = await store.weightsSince(db, chatId, addDays(date, 1 - WEIGHT_COMPARE_DAYS));
+      await send(formatWeek(days, weightTrend(weights, date)));
       return;
     }
     case "export": {
@@ -1387,15 +1427,13 @@ const NO_BODY_DETAILS: Body = {
 /**
  * Whether a read states a detail that the earlier one lacked.
  *
- * With an earlier read the bot has asked for particular details. A goal alone counts only if it
- * was all that was missing: otherwise "protein shake, trying to gain" is a meal.
+ * With an earlier read the bot has asked for particular details. A goal alone then counts only if
+ * `goalCounts`: otherwise "protein shake, trying to gain" is a meal.
  */
-function addsDetail(before: Body | null, after: Body): boolean {
+function addsDetail(before: Body | null, after: Body, goalCounts: boolean): boolean {
   const earlier = before ?? NO_BODY_DETAILS;
-  const onlyGoalMissing =
-    before !== null && suggestTargets(before, null).missing?.join() === MISSING_GOAL;
   return (Object.keys(NO_BODY_DETAILS) as (keyof Body)[])
-    .filter((key) => key !== "goal" || onlyGoalMissing || before === null)
+    .filter((key) => key !== "goal" || goalCounts || before === null)
     .some((key) => earlier[key] === NO_BODY_DETAILS[key] && after[key] !== NO_BODY_DETAILS[key]);
 }
 
@@ -1429,7 +1467,9 @@ async function answerBody(
   }
   // Only a detail that was missing counts. Comparing the reads as a whole would let a
   // slightly different second reading of the old note pass any message off as an answer.
-  if (!addsDetail(before, body)) return false;
+  // The goal counts if it was all that was asked for, or all that the answer says.
+  const asked = before && (await targetsFor(before, chatId, deps.db)).missing;
+  if (!addsDetail(before, body, asked?.join() === MISSING_GOAL || isOnlyGoal(text))) return false;
   if (note.length > NOTE_LIMIT) {
     await deps.telegram.sendMessage(chatId, BODY_FULL);
     return true;
@@ -1587,7 +1627,7 @@ async function checkPhotos(
 async function checkMeal(
   message: TelegramMessage,
   deps: Deps,
-  logAs: Pick<CheckPayload, "source" | "user_text">,
+  logAs: LogAs,
   run: () => Promise<MealAnswer>,
 ): Promise<void> {
   await store.markAside(deps.db, message.chat.id, message.date);
@@ -1604,28 +1644,36 @@ async function checkMeal(
 /** Reply with a checked meal and keep it, so that it can be logged as shown. */
 async function showCheck(
   answer: MealAnswer,
-  logAs: Pick<CheckPayload, "source" | "user_text">,
+  logAs: LogAs,
   message: TelegramMessage,
   deps: Deps,
 ): Promise<void> {
   // Kept out of the stored estimate: these are not part of the meal.
-  const { remember: _remember, days_ago: _day, ...estimate } = answer;
+  const { remember: _remember, days_ago, ...estimate } = answer;
   const chatId = message.chat.id;
-  const date = mealDate(message.date, deps.config.timeZone);
+  const today = mealDate(message.date, deps.config.timeZone);
+  const date = days_ago === undefined ? (logAs.day ?? today) : eatenOn(days_ago, message, deps);
   await store.markAside(deps.db, chatId, message.date);
   const { calories, protein_g, carbs_g, fat_g } = mealValues(estimate);
   const logged = await store.totalsForDate(deps.db, chatId, date);
   const text = formatCheckReply({
+    dayLabel: dayLabel(date, today),
     meal: { ...estimate, calories, protein_g, carbs_g, fat_g },
     totals: { calories: logged.calories + calories, protein_g: logged.protein_g + protein_g },
     targets: await store.getTargets(deps.db, chatId),
   });
   const sent = await reply(message, text, deps);
-  await keepAside("check", { estimate, ...logAs }, sent.message_id, message, deps);
+  // Kept only for another day: "log it" tomorrow means tomorrow.
+  const { day: _day, ...rest } = logAs;
+  const payload = { estimate, ...rest, ...(date === today ? {} : { day: date }) };
+  await keepAside("check", payload, sent.message_id, message, deps);
 }
 
 /** What a meal eaten out now should come to, or null without targets. */
-async function suggestBudget(message: TelegramMessage, deps: Deps): Promise<MealBudget | null> {
+async function suggestBudget(
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<{ budget: PortionAim; light: LightReason | null } | null> {
   const { db, config } = deps;
   const chatId = message.chat.id;
   const { daily, result } = await loadPlan(db, chatId);
@@ -1633,20 +1681,33 @@ async function suggestBudget(message: TelegramMessage, deps: Deps): Promise<Meal
   if (!result.aim || targets?.calories == null || targets.protein_g == null) return null;
   const today = await store.mealsForDate(db, chatId, mealDate(message.date, config.timeZone));
   // A daily meal that is not logged yet still has to fit in.
-  const stillToHave = daily.filter(
-    (meal) => !today.some(({ description }) => description.endsWith(meal.description)),
-  );
-  const spoken = [...today, ...stillToHave];
+  const stillToHave = daily.filter((saved) => !today.some((meal) => isSavedMeal(meal, saved)));
+  const sum = (meals: { calories: number; protein_g: number }[], key: "calories" | "protein_g") =>
+    meals.reduce((total, meal) => total + meal[key], 0);
+  const left = targets.calories - sum(today, "calories");
+  const reserved = sum(stillToHave, "calories");
   const minutes = localMinutes(new Date(message.date * 1000), config.timeZone);
-  return mealBudget({
+  const plan = mealBudget({
     aim: result.aim,
     left: {
-      calories: targets.calories - spoken.reduce((sum, meal) => sum + meal.calories, 0),
-      protein_g: targets.protein_g - spoken.reduce((sum, meal) => sum + meal.protein_g, 0),
+      calories: left - reserved,
+      protein_g: targets.protein_g - sum(today, "protein_g") - sum(stillToHave, "protein_g"),
     },
     // Until four in the morning it is still the same day.
     isLastMeal: minutes >= LAST_MEAL_FROM_MINUTES || minutes < 4 * 60,
   });
+  return plan && { budget: plan.budget, light: plan.isLight ? { left, reserved } : null };
+}
+
+/**
+ * Whether a logged meal is a saved one, also when it was typed or corrected afterwards and is
+ * called something slightly different.
+ */
+function isSavedMeal(meal: store.MealRow, saved: store.SavedMealRow): boolean {
+  const said = [meal.description, meal.user_text ?? "", meal.versions_json ?? ""];
+  return [saved.description, saved.name].some((name) =>
+    said.some((text) => text.toLowerCase().includes(name.toLowerCase())),
+  );
 }
 
 /** Reply with what to order at a restaurant, fitted to what a meal should come to now. */
@@ -1679,7 +1740,7 @@ async function suggestOrder(
     await reply(message, [NO_MENU, suggestions.note].filter(Boolean).join(" "), deps);
     return;
   }
-  const sent = await reply(message, formatSuggestions({ suggestions, budget, lightBecauseLeft: plan?.lightBecauseLeft }), deps);
+  const sent = await reply(message, formatSuggestions({ suggestions, budget, light: plan?.light }), deps);
   const shown: SuggestPayload = {
     restaurant: suggestions.restaurant,
     options: shownOptions(suggestions).map(
@@ -1791,6 +1852,9 @@ async function logFollowUp(
       text,
       previous: store.rowToEstimate(recent),
       minutesAgo: Math.round((message.date - recent.logged_at) / 60),
+      ...(recent.local_date === mealDate(message.date, deps.config.timeZone)
+        ? {}
+        : { day: formatDateLabel(recent.local_date) }),
     }),
   );
   if (!result) return;
@@ -2164,13 +2228,15 @@ async function logMeal(
   deps: Deps,
   notAMeal = NOT_A_MEAL,
   onStored?: (mealId: number) => Promise<void>,
+  // The day it was eaten, when that is known already.
+  day?: string,
 ): Promise<void> {
   if (!estimate.is_meal) {
     await reply(message, notAMeal, deps);
     return;
   }
   const chatId = message.chat.id;
-  const date = eatenOn(estimate.days_ago, message, deps);
+  const date = day ?? eatenOn(estimate.days_ago, message, deps);
   const values = mealValues(estimate);
   const mealId = await store.insertMeal(deps.db, {
     ...values,
@@ -2199,7 +2265,8 @@ async function correctMeal(
   if (!estimate) return;
   if (!estimate.is_meal) {
     const sent = await reply(message, "I didn't understand that. The meal is unchanged.", deps);
-    await store.linkMessage(deps.db, message.chat.id, message.message_id, meal.id);
+    const said = message.text ?? message.caption ?? null;
+    await store.linkMessage(deps.db, message.chat.id, message.message_id, meal.id, said);
     await store.linkMessage(deps.db, message.chat.id, sent.message_id, meal.id);
     return;
   }
@@ -2221,10 +2288,24 @@ async function applyCorrection(
     await reply(message, NO_MEAL_TO_CORRECT, deps);
     return;
   }
-  // "That was yesterday" moves it. "Today" does not: it may be said of any day's meal by habit.
-  const date = estimate.days_ago ? eatenOn(estimate.days_ago, message, deps) : current.local_date;
-  await store.correctMeal(deps.db, current, values, message.date, date);
+  const date = correctedDay(current, estimate.days_ago, message, deps);
+  await store.correctMeal(deps.db, current, values, message.edit_date ?? message.date, date);
   await replyWithEstimate(meal.id, estimate, values, date, message, deps, "correction");
+}
+
+/** The day a meal counts towards after a correction that may name one. */
+function correctedDay(
+  meal: store.MealRow,
+  daysAgo: number | undefined,
+  message: TelegramMessage,
+  deps: Deps,
+): string {
+  if (daysAgo) return eatenOn(daysAgo, message, deps);
+  // "No, that was today" is about a meal sent today that was filed under another day. Of an
+  // older meal, "today" is likelier said by habit.
+  const today = mealDate(message.date, deps.config.timeZone);
+  const wasSentToday = mealDate(meal.logged_at, deps.config.timeZone) === today;
+  return daysAgo === 0 && wasSentToday ? today : meal.local_date;
 }
 
 /** Reply with the estimate and the day's totals, then link both messages to the meal. */
@@ -2240,7 +2321,8 @@ async function replyWithEstimate(
   const chatId = message.chat.id;
   const today = mealDate(message.date, deps.config.timeZone);
   // Linked before replying, so the meal stays correctable even if the reply fails to send.
-  await store.linkMessage(deps.db, chatId, message.message_id, mealId);
+  const said = message.text ?? message.caption ?? null;
+  await store.linkMessage(deps.db, chatId, message.message_id, mealId, said);
   const text = formatEstimateReply({
     meal: {
       ...estimate,

@@ -216,6 +216,19 @@ describe("buildExport", () => {
     ]);
   });
 
+  it("keeps the time of a night meal, dated by either rule", () => {
+    const logged_at = at("2026-12-20T23:20:00Z");
+    const [file] = buildExport(
+      [meal({ logged_at, local_date: "2026-12-20" }), meal({ logged_at, local_date: "2026-12-21" })],
+      ZONE,
+    );
+
+    expect(linesOf(file.content).slice(1).map((line) => line.split(",").slice(0, 2))).toEqual([
+      ["2026-12-20", "00:20"],
+      ["2026-12-21", "00:20"],
+    ]);
+  });
+
   it("counts one meal and one day in the singular", () => {
     const [mealsFile, daysFile] = buildExport([meal({})], ZONE);
 

@@ -3,6 +3,7 @@ import {
   isLogRequest,
   normaliseMealName,
   parseCommand,
+  isOnlyGoal,
   parseGoalNumbers,
   parseMultiple,
   parseMealNumber,
@@ -476,14 +477,14 @@ describe("mealBudget", () => {
   ])("is the aim, or the calories left if fewer, before the last meal when %s", (_label, left, calories) => {
     expect(budget(left, 100, false)).toEqual({
       budget: { calories, protein_g: 50 },
-      lightBecauseLeft: null,
+      isLight: false,
     });
   });
 
   it("is all that is left for the last meal", () => {
     expect(budget(1800.4, 134.6, true)).toEqual({
       budget: { calories: 1800, protein_g: 135 },
-      lightBecauseLeft: null,
+      isLight: false,
     });
     expect(budget(400, -5, true)?.budget).toEqual({ calories: 400, protein_g: 0 });
   });
@@ -496,7 +497,7 @@ describe("mealBudget", () => {
     for (const isLastMeal of [true, false]) {
       expect(budget(left, protein, isLastMeal)).toEqual({
         budget: { calories: 300, protein_g },
-        lightBecauseLeft: left,
+        isLight: true,
       });
     }
   });
@@ -795,6 +796,10 @@ describe("parseGoalNumbers", () => {
     ["2,200 165", [2200, 165]],
     ["2.200 165", [2200, 165]],
     ["2 200 165", [2200, 165]],
+    ["2 200", [2200]],
+    ["2 200 kcal 165 g", [2200, 165]],
+    ["2200kcal/165g", [2200, 165]],
+    ["2200 kcal and 165 g protein", [2200, 165]],
     ["2200kcal 165g", [2200, 165]],
     ["2,200 kcal, 165 g protein", [2200, 165]],
     ["2200/165", [2200, 165]],
@@ -837,5 +842,18 @@ describe("weightTrend", () => {
 
   it("is nothing with fewer than three entries this week", () => {
     expect(weightTrend([on(14, 80), on(20, 80), on(21, 80)], TODAY)).toBeNull();
+  });
+});
+
+describe("isOnlyGoal", () => {
+  it.each(["lose weight", "Get lean.", "I want to lose weight", "I’m trying to gain muscle", "gå ner i vikt"])(
+    "is true for %j",
+    (text) => {
+      expect(isOnlyGoal(text)).toBe(true);
+    },
+  );
+
+  it.each(["protein shake, trying to gain", "lean beef", "31", ""])("is false for %j", (text) => {
+    expect(isOnlyGoal(text)).toBe(false);
   });
 });

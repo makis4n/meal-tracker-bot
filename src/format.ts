@@ -163,12 +163,14 @@ export function formatCorrectionUndone(input: {
 /**
  * Reply for /check: a meal's numbers, and what the day would come to with it.
  *
+ * @param input.dayLabel "Today" or the date label of the day it was eaten.
  * @param input.meal The estimate with its summed totals.
  * @param input.totals Today's totals with this meal added.
  * @param input.targets Daily targets, or null.
  * @returns The message text.
  */
 export function formatCheckReply(input: {
+  dayLabel?: string;
   meal: EstimatedMeal;
   totals: Macros;
   targets: Targets | null;
@@ -176,15 +178,24 @@ export function formatCheckReply(input: {
   return [
     ...mealLines(input.meal),
     "",
-    formatTotalsLine("Not logged. Today with it", input.totals, input.targets),
+    formatTotalsLine(`Not logged. ${input.dayLabel ?? "Today"} with it`, input.totals, input.targets),
     'Send "log it" to log it.',
   ].join("\n");
 }
 
-function lightReason(left: number): string {
-  if (left > 0) return `You have ${kcal(left)} kcal left today, so these are light.`;
+/** Why a suggestion is for a light meal. */
+export interface LightReason {
+  /** Calories left of today's target, below 0 when over it. */
+  left: number;
+  /** Calories of the daily meals still to be had. */
+  reserved: number;
+}
+
+function lightReason({ left, reserved }: LightReason): string {
+  if (left < 0) return `You are ${kcal(-left)} kcal over today's target, so these are light.`;
   if (left === 0) return "You have reached today's calorie target, so these are light.";
-  return `You are ${kcal(-left)} kcal over today's target, so these are light.`;
+  const daily = reserved > 0 ? `, and your daily meals still take ${kcal(reserved)}` : "";
+  return `You have ${kcal(left)} kcal left today${daily}, so these are light.`;
 }
 
 /**
@@ -192,16 +203,15 @@ function lightReason(left: number): string {
  *
  * @param input.suggestions A found menu with at least one option.
  * @param input.budget What the meal was to come to, or null if there was no budget.
- * @param input.lightBecauseLeft The calories left today (below 0 when over the target), if the
- *   budget is a light meal because of that.
+ * @param input.light Why the budget is a light meal, if it is one.
  * @returns The message text. A "~" marks estimated figures.
  */
 export function formatSuggestions(input: {
   suggestions: Suggestions;
   budget: Macros | null;
-  lightBecauseLeft?: number | null;
+  light?: LightReason | null;
 }): string {
-  const { suggestions, budget, lightBecauseLeft = null } = input;
+  const { suggestions, budget, light } = input;
   const shown = shownOptions(suggestions);
   const estimated = shown.filter((option) => option.estimated).length;
   const lines = shown.map((option, i) => {
@@ -212,7 +222,7 @@ export function formatSuggestions(input: {
     return [`${i + 1}. ${option.name}: ${figures}`, sentence].filter(Boolean).join(" ");
   });
   return [
-    ...(lightBecauseLeft === null ? [] : [lightReason(lightBecauseLeft)]),
+    ...(light ? [lightReason(light)] : []),
     budget
       ? `${suggestions.restaurant}, for about ${kcal(budget.calories)} kcal and ${whole(budget.protein_g)} g protein:`
       : `${suggestions.restaurant}, most protein for the calories:`,

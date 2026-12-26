@@ -93,7 +93,8 @@ function forgetting<T>(answer: T): T {
 
 /** What a message sent shortly after a logged meal turned out to be. */
 export const FollowUpSchema = z.object({
-  target: z.enum(["previous_meal", "new_meal"]),
+  // ate_checked only for a meal that was checked: it was eaten, as it was or changed.
+  target: z.enum(["previous_meal", "new_meal", "ate_checked"]),
   estimate: MealEstimateSchema,
 });
 
@@ -168,6 +169,8 @@ export interface Estimator {
     minutesAgo: number;
     /** True when `previous` was only checked, not logged. */
     checked?: boolean;
+    /** The day `previous` counts towards, in words, if that is not today. */
+    day?: string;
   }): Promise<FollowUpAnswer>;
   /**
    * Write a recipe for what the user asked for, with portions sized to `aim` if there is one.
@@ -268,6 +271,11 @@ const PLACE_NOTE = "Where the user is and where they eat out";
 const RECIPES_NOTE =
   "The user's standing preferences for recipes (this request overrides them where they differ)";
 
+const DECIDE_AFTER_MEAL =
+  `Decide what the message is. If it corrects, renames or adjusts the meal above, for example by saying what the food really was, changing a portion, saying on which day it was eaten, or adding something that was part of that meal, set target to "previous_meal" and return the full updated estimate for that meal, keeping unaffected items as they were. If it describes something else they ate or drank, set target to "new_meal" and return an estimate of only the new food. If it is neither, set target to "new_meal" and is_meal to false with empty items.`;
+// A check is about a meal not eaten yet, so having eaten it is news and not a correction.
+const DECIDE_AFTER_CHECK =
+  `Decide what the message is. If it says they have eaten the meal above, as it was, changed or with more food, for example "had it without the fries", "ate it plus an apple" or "I had it yesterday", set target to "ate_checked" and return a full estimate of all they ate, keeping unaffected items as they were. If it only changes what they are asking about, for example "double chicken, no sauce" or "what about a large one", set target to "previous_meal" and return the full updated estimate for that meal. If it describes something else they ate or drank, set target to "new_meal" and return an estimate of only that. If it is none of these, set target to "new_meal" and is_meal to false with empty items.`;
 const ALBUM_NOTE =
   "These photos belong to one meal. They may show different dishes, the same food again, or its packaging or nutrition label. Count each food once.";
 
@@ -537,16 +545,16 @@ Return the full updated estimate, keeping unaffected items as they were. If they
       return dropUnsaidDay(dropEmptyRemember(answer));
     },
 
-    async interpret({ text, previous, minutesAgo, checked = false }) {
+    async interpret({ text, previous, minutesAgo, checked = false, day }) {
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         {
           type: "text",
           text: `The user ${checked ? "looked up the numbers of this meal, without logging it," : "logged this meal"} ${minutesAgo} minutes ago:
 ${JSON.stringify(previous)}
 
-They have now sent this message, not as a reply to anything: ${text}
+${day ? `That meal was eaten on ${day}. If they now add more food from that day, set days_ago to that day.\n\n` : ""}They have now sent this message: ${text}
 
-Decide what the message is. If it corrects, renames or adjusts the meal above, for example by saying what the food really was, changing a portion, saying on which day it was eaten, or adding something that was part of that meal, set target to "previous_meal" and return the full updated estimate for that meal, keeping unaffected items as they were. If it describes something else they ate or drank, set target to "new_meal" and return an estimate of only the new food. If it is neither, set target to "new_meal" and is_meal to false with empty items.`,
+${checked ? DECIDE_AFTER_CHECK : DECIDE_AFTER_MEAL}`,
         },
       ];
       const answer = await mealRequest(FollowUpAnswerSchema, content, true, previous.source);

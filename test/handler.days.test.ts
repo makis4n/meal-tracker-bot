@@ -74,6 +74,42 @@ describe("a meal of another day", () => {
     expect(await dates()).toEqual(["2026-12-21"]);
   });
 
+  it("can be moved to today when it was sent today", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(pizza(1), pizza(0));
+    await bot.send({ text: "leftover pizza from yesterday" });
+
+    await bot.send({ text: "no, I ate it today", reply_to_message: bot.replyTo(1000) });
+
+    expect(await dates()).toEqual(["2026-12-21"]);
+  });
+
+  it("takes its day from the caption of a later photo of an album", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(pizza(), pizza(1));
+
+    await bot.send({ photo, media_group_id: "g" });
+    await bot.send({ photo, media_group_id: "g", caption: "yesterday's pizza" });
+
+    expect(await dates()).toEqual(["2026-12-20"]);
+    expect(bot.telegram.lastText).toContain("Sun 20 Dec: 1,100 kcal");
+  });
+
+  it("is named to the model when the next message may add to it", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(pizza(1));
+    await bot.send({ text: "yesterday: pizza" });
+    bot.estimator.willInterpret({
+      target: "new_meal",
+      estimate: { ...estimateOf("Two beers", 300, 2), days_ago: 1 },
+    });
+
+    await bot.send({ text: "and two beers", date: NOON + 60 });
+
+    expect(bot.estimator.interpretations).toMatchObject([{ day: "Sun 20 Dec" }]);
+    expect(await dates()).toEqual(["2026-12-20", "2026-12-20"]);
+  });
+
   it("stays on its day through a correction that says today", async () => {
     const bot = createBot();
     bot.estimator.willReturn(pizza(), pizza(0));
@@ -156,6 +192,17 @@ describe("the weight trend", () => {
     expect(bot.telegram.lastText.endsWith(`\n\n${TREND}`)).toBe(true);
   });
 
+  it("counts a weigh-in just after midnight in /week too", async () => {
+    const bot = createBot();
+    for (const iso of ["2026-12-19T07:00:00Z", "2026-12-20T07:00:00Z", "2026-12-21T23:30:00Z"]) {
+      await bot.send({ text: "/weight 82", date: at(iso) });
+    }
+
+    await bot.send({ text: "/week", date: at("2026-12-21T23:31:00Z") });
+
+    expect(bot.telegram.lastText).toContain("Weight, 7-day average: 82 kg.");
+  });
+
   it("is exported with the meals, or alone", async () => {
     const bot = createBot();
     await weighFor(bot, 2);
@@ -220,11 +267,48 @@ describe("an edited message", () => {
     await edit(bot, { text: "300 g skyr" });
 
     expect(bot.estimator.revisions).toMatchObject([
-      { correction: "I edited my message about this meal. It now says: 300 g skyr" },
+      {
+        correction:
+          'I edited my message about this meal. It said: "200 g skyr". It now says: "300 g skyr"',
+      },
     ]);
     expect(await meals()).toMatchObject([{ calories: 195, corrected_at: NOON + 300 }]);
     await bot.send({ text: "/undo", date: NOON + 400 });
     expect(await meals()).toMatchObject([{ calories: 130 }]);
+  });
+
+  it("follows an edit back to the first text, and ignores the same edit twice", async () => {
+    const bot = await withSkyr();
+    bot.estimator.willReturn(estimateOf("Skyr", 195, 33), estimateOf("Skyr", 130, 22));
+
+    await edit(bot, { text: "300 g skyr" });
+    await edit(bot, { text: "300 g skyr" });
+    expect(bot.estimator.revisions).toHaveLength(1);
+    await edit(bot, { text: "200 g skyr" });
+
+    expect(bot.estimator.revisions).toHaveLength(2);
+    expect(await meals()).toMatchObject([{ calories: 130 }]);
+  });
+
+  it("goes by the text of a correction when that is what was edited", async () => {
+    const bot = await withSkyr();
+    bot.estimator.willReturn(estimateOf("Skyr, banana", 235, 23));
+    await bot.send({ text: "add a banana", reply_to_message: bot.replyTo(1000) });
+
+    await edit(bot, { text: "add a banana", message_id: 2 });
+
+    expect(bot.estimator.revisions).toHaveLength(1);
+  });
+
+  it("counts yesterday from the day it was sent, not from the edit", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(pizza(1), pizza(1));
+    await bot.send({ text: "yesterday: pizza" });
+
+    await edit(bot, { text: "yesterday: large pizza", edit_date: NOON + DAY });
+
+    expect(bot.estimator.sentAts).toEqual(Array(2).fill("Monday 21 December 2026 at 12:00"));
+    expect(await dates()).toEqual(["2026-12-20"]);
   });
 
   it("does nothing when the text is the same", async () => {
@@ -293,6 +377,32 @@ describe("getting started", () => {
 
     expect(bot.telegram.lastText).toContain("Suggested for losing weight: 2,250 kcal");
   });
+
+  it.each([
+    ["the weight was logged instead", { weight_kg: 0 }, "goal (lose"],
+    ["the age is asked for too", { age: 0 }, "age, goal (lose"],
+  ])("takes a goal alone as an answer when %s", async (_label, fields, asked) => {
+    const bot = createBot();
+    const body = {
+      height_cm: 180,
+      weight_kg: 82,
+      age: 29,
+      sex: "male" as const,
+      activity: "moderate" as const,
+      ...fields,
+    };
+    await bot.send({ text: "/weight 82" });
+    bot.estimator.willReadBody({ ...body, goal: "unknown" }, { ...body, goal: "lose" });
+    await bot.send({ text: "/memory body 180 cm, male, lift 4x a week" });
+    expect(bot.telegram.lastText).toContain(`I still need: ${asked}`);
+
+    await bot.send({ text: "lose weight" });
+
+    expect(bot.telegram.lastText).toMatch(/^Saved\. Body: .+; lose weight\n/);
+    expect(await rows("SELECT body_json FROM memory")).toEqual([
+      { body_json: JSON.stringify({ ...body, goal: "lose" }) },
+    ]);
+  });
 });
 
 describe("what the model is told and asked about days", () => {
@@ -354,11 +464,17 @@ describe("what the model is told and asked about days", () => {
     );
 
     expect(text).toContain("The user looked up the numbers of this meal, without logging it, 2 minutes ago:");
+    expect(text).toContain('set target to "ate_checked"');
+    expect(text).not.toContain("That meal was eaten on");
   });
 });
 
 describe("a summary after midnight", () => {
-  it("is about the day that has just ended", async () => {
+  it.each([
+    ["00:30", 30, "2026-12-21T23:30:00Z"],
+    // The first run after it comes when the next day has started.
+    ["03:57", 237, "2026-12-22T03:00:00Z"],
+  ])("at %s is about the day that has just ended", async (_label, minutes, run) => {
     const calls = stubFetch((url) =>
       url.endsWith("/sendMessage") ? Response.json({ ok: true, result: { message_id: 1 } }) : undefined,
     );
@@ -378,11 +494,10 @@ describe("a summary after midnight", () => {
       user_text: null,
       source_url: null,
     });
-    await setSummaryTime(env.DB, OWNER, 30, null);
+    await setSummaryTime(env.DB, OWNER, minutes, null);
     const ctx = createExecutionContext();
 
-    // 00:30 on the 22nd in Stockholm.
-    await worker.scheduled(createScheduledController({ scheduledTime: new Date("2026-12-21T23:30:00Z") }), env);
+    await worker.scheduled(createScheduledController({ scheduledTime: new Date(run) }), env);
     await waitOnExecutionContext(ctx);
 
     expect(calls.map((call) => (call.body as { text: string }).text)).toEqual([

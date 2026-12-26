@@ -453,23 +453,80 @@ export async function getMeal(db: D1Database, id: number): Promise<MealRow | nul
 }
 
 /**
- * Tie a Telegram message to a meal. An existing link for the message is kept.
+ * Tie a Telegram message to a meal. An existing link for the message is kept, with its text
+ * brought up to date.
  *
  * @param db Database.
  * @param chatId Chat id.
  * @param messageId Message id within the chat.
  * @param mealId Meal id.
+ * @param text What the message says, for a message of the owner's.
  */
 export async function linkMessage(
   db: D1Database,
   chatId: number,
   messageId: number,
   mealId: number,
+  text: string | null = null,
 ): Promise<void> {
   await db
-    .prepare("INSERT OR IGNORE INTO meal_messages (chat_id, message_id, meal_id) VALUES (?, ?, ?)")
-    .bind(chatId, messageId, mealId)
+    .prepare(
+      `INSERT INTO meal_messages (chat_id, message_id, meal_id, text) VALUES (?, ?, ?, ?)
+       ON CONFLICT (chat_id, message_id) DO UPDATE SET text = COALESCE(excluded.text, text)`,
+    )
+    .bind(chatId, messageId, mealId, text)
     .run();
+}
+
+/**
+ * What a message tied to a meal said when it was last handled.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param messageId Message id within the chat.
+ * @returns The text, or null if it is not known.
+ */
+export async function linkedText(
+  db: D1Database,
+  chatId: number,
+  messageId: number,
+): Promise<string | null> {
+  const row = await db
+    .prepare("SELECT text FROM meal_messages WHERE chat_id = ? AND message_id = ?")
+    .bind(chatId, messageId)
+    .first<{ text: string | null }>();
+  return row?.text ?? null;
+}
+
+/**
+ * List the meals logged after an instant, whatever day they count towards.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param after Unix seconds, exclusive.
+ * @returns At most ten meals, the last logged first.
+ */
+export async function mealsLoggedAfter(
+  db: D1Database,
+  chatId: number,
+  after: number,
+): Promise<MealRow[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM meals WHERE chat_id = ? AND logged_at > ? ORDER BY id DESC LIMIT 10")
+    .bind(chatId, after)
+    .all<MealRow>();
+  return results;
+}
+
+/**
+ * Make a meal count towards another day.
+ *
+ * @param db Database.
+ * @param id Meal id.
+ * @param localDate The day, YYYY-MM-DD.
+ */
+export async function moveMeal(db: D1Database, id: number, localDate: string): Promise<void> {
+  await dateStatement(db, id, localDate).run();
 }
 
 /**

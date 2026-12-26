@@ -140,6 +140,43 @@ describe("the /suggest budget", () => {
     ]);
   });
 
+  it("does not claim the target is passed when it only keeps room for a daily meal", async () => {
+    const bot = await withTargets();
+    await log(bot, 400, 40);
+    await bot.send({ text: "/save shake" });
+    await bot.send({ text: "/daily shake" });
+    bot.estimator.willReturn(estimateOf("Feast", 1650, 80));
+    const tomorrow = at("2026-12-22T18:00:00Z");
+    await bot.send({ photo: [{ file_id: "f", width: 800, height: 600 }], date: tomorrow });
+    bot.estimator.willSuggest(menu);
+
+    await bot.send({ text: "/suggest bastard burgers", date: tomorrow });
+
+    expect(bot.telegram.lastText.split("\n")[0]).toBe(
+      "You have 300 kcal left today, and your daily meals still take 400, so these are light.",
+    );
+  });
+
+  it("counts a daily meal that was corrected after logging as had", async () => {
+    const bot = await withTargets();
+    await log(bot, 400, 40);
+    await bot.send({ text: "/save shake" });
+    await bot.send({ text: "/daily shake" });
+    const tomorrow = at("2026-12-22T17:00:00Z");
+    await bot.send({ text: "shake", date: tomorrow });
+    bot.estimator.willReturn(estimateOf("With milk", 500, 45));
+    await bot.send({
+      text: "with milk",
+      reply_to_message: bot.replyTo(bot.telegram.sent.at(-1)!.messageId),
+      date: tomorrow,
+    });
+    bot.estimator.willSuggest(menu);
+
+    await bot.send({ text: "/suggest bastard burgers", date: tomorrow });
+
+    expect(bot.estimator.suggestions.at(-1)!.budget).toEqual({ calories: 1450, protein_g: 105 });
+  });
+
   it("is all that is left in the evening, less a daily meal not had yet", async () => {
     const bot = await withTargets();
     await log(bot, 150, 30);

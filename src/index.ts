@@ -120,8 +120,9 @@ async function sendDailySummary(env: AppEnv, chatId: number, now: Date): Promise
   await markSummaryHandled(env.DB, chatId, today);
   if (late > SUMMARY_CATCH_UP_MINUTES) return;
 
-  // A summary set for after midnight is about the day that has just ended.
-  const day = mealDate(seconds, env.TIMEZONE);
+  // A summary set for after midnight is about the day that has just ended. The day goes by its
+  // set time: the run that sends it may come a few minutes later.
+  const day = mealDate(seconds - late * 60, env.TIMEZONE);
   const meals = await mealsForDate(env.DB, chatId, day);
   if (meals.length === 0) return;
 

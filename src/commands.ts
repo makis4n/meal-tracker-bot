@@ -111,15 +111,34 @@ export function normalisePhrase(text: string): string {
  */
 export function parseGoalNumbers(text: string): number[] | null {
   const plain = text
-    .trim()
     .toLowerCase()
     .replace(/(?<!\d)(\d{1,2})[.,](\d{3})(?!\d)/g, "$1$2")
+    .replace(/(?<![\p{L}])(?:kcal|cal|calories|grams|g|protein|and|och)(?![\p{L}])/gu, " ")
+    .replace(/[\s,/]+/g, " ")
+    .trim()
     // "2 200 165", as thousands are written in Swedish.
-    .replace(/^(\d{1,2}) (\d{3})(?= \d{2,3}(?!\d))/, "$1$2")
-    .replace(/(?<=\d) ?(?:kcal|cal|calories|grams|g)(?: protein)?(?=\s|,|$)/g, "");
-  const words = plain.split(/[\s,/]+/).filter(Boolean);
+    .replace(/^(\d{1,2}) (\d{3})(?!\d)/, "$1$2");
+  const words = plain.split(" ").filter(Boolean);
   if (words.length === 0 || words.some((word) => !/^\d+$/.test(word))) return null;
   return words.map(Number);
+}
+
+const GOAL_WORDS = new Set(
+  "i i'm im want to trying my goal is a some lose losing gain gaining maintain maintaining weight fat muscle get getting be lean leaner cut cutting bulk bulking build building and stay the same jag vill gå ner upp i vikt".split(
+    " ",
+  ),
+);
+
+/**
+ * Whether a text says nothing but what someone wants for their weight, such as "lose weight" or
+ * "I want to get lean".
+ *
+ * @param text Text as typed.
+ * @returns True if every word of it is about that.
+ */
+export function isOnlyGoal(text: string): boolean {
+  const words = normalisePhrase(text).replaceAll("’", "'").split(/[\s,]+/).filter(Boolean);
+  return words.length > 0 && words.every((word) => GOAL_WORDS.has(word));
 }
 
 // Texts that log what /check just showed.
