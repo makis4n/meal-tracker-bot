@@ -83,7 +83,7 @@ const calls = (estimator: FakeEstimator) => ({
 /** The whole reply for `updated` with the goal set. */
 const FULL_UPDATED = [
   "Updated: Stew",
-  "Makes 1 portion. Each: 960 kcal, 48 g protein (aim 1,000 kcal, 50 g)",
+  "Makes 1 portion. Each: 960 kcal, 48 g protein (aim 1,000 kcal, 50 g protein)",
   "",
   "Ingredients (whole batch, raw weights)",
   "• Mix 960/48.4, 500 g",
@@ -91,7 +91,7 @@ const FULL_UPDATED = [
   "Method",
   "1. Cook it.",
   "",
-  "Reply with a change, or /save <name> to keep one portion.",
+  "Reply with a change. To log a portion: /save dinner, then send dinner.",
 ].join("\n");
 
 describe("short answer to a change", () => {

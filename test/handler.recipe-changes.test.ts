@@ -24,7 +24,7 @@ const TOO_OLD = "That recipe is too old to change. Use /recipe to make a new one
 const NOT_TIED_REPLY =
   "That isn't a logged meal. To log something new, send it without replying.";
 const MISSED_AIM = "Couldn't get within 10% of your aim with these ingredients.";
-const HINT = "Reply with a change, or /save <name> to keep one portion.";
+const HINT = "Reply with a change. To log a portion: /save dinner, then send dinner.";
 
 /** `/goal 3000 150` with three main meals, so 10% is exactly 100 kcal and 5 g. */
 const AIM = { calories: 1000, protein_g: 50 };
@@ -178,7 +178,7 @@ describe("check and adjust", () => {
     const { estimator, telegram } = await cook(dish(2000, 10, { user_set_portions: true }));
 
     expect(estimator.recipeAdjustments).toEqual([]);
-    expect(telegram.lastText).toContain("(aim 1,000 kcal, 50 g)");
+    expect(telegram.lastText).toContain("(aim 1,000 kcal, 50 g protein)");
     expect(telegram.lastText).not.toContain(MISSED_AIM);
   });
 
@@ -308,7 +308,7 @@ describe("changing a recipe by replying", () => {
     expect(sent.replyTo).toBe(changeId);
     expect(sent.text.split("\n").slice(0, 2)).toEqual([
       "Updated: Stew",
-      "Makes 1 portion. Each: 1,050 kcal, 52 g protein (aim 1,000 kcal, 50 g)",
+      "Makes 1 portion. Each: 1,050 kcal, 52 g protein (aim 1,000 kcal, 50 g protein)",
     ]);
   });
 

@@ -216,8 +216,8 @@ describe("other requests with notes", () => {
     const text = await sentText(
       [
         "route",
-        { kind: "meal", portions: 0, corrected: 0 },
-        (e) => e.routeAfterRecipe({ text: "no egg", title: "Rice", portions: 1, ingredients: [], offered: [], minutesAgo: 5, logged: [] }),
+        { kind: "meal" },
+        (e) => e.routeAfterRecipe({ text: "no egg", title: "Rice", ingredients: [], offered: [] }),
       ],
       true,
     );

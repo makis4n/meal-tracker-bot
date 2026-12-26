@@ -12,7 +12,6 @@ export const SuggestionsSchema = z.object({
       name: z.string(),
       calories: z.number(),
       protein_g: z.number(),
-      // Not shown in the list, but stored when the option is logged.
       carbs_g: z.number(),
       fat_g: z.number(),
       // True when the carbs or fat are an estimate, which `estimated` does not cover.

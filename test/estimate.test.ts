@@ -139,7 +139,7 @@ describe("routing a message sent after a recipe", () => {
             type: "message",
             role: "assistant",
             model: "test-model",
-            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change", portions: 0, corrected: 0 }) }],
+            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change" }) }],
             stop_reason: "end_turn",
             usage: { input_tokens: 1, output_tokens: 1 },
           })
@@ -147,17 +147,14 @@ describe("routing a message sent after a recipe", () => {
     );
     const estimator = createEstimator({ apiKey: "test", model: "test-model", effort: "high", webSearch: false, timeZone: "Europe/Stockholm" });
 
-    const answer = await estimator.routeAfterRecipe({
+    const kind = await estimator.routeAfterRecipe({
       text: "no egg",
       title: "Kimchi fried rice",
-      portions: 4,
       ingredients: ["Rice", "Eggs"],
       offered: [],
-      minutesAgo: 5,
-      logged: [],
     });
 
-    expect(answer).toEqual({ kind: "recipe_change", portions: 0, corrected: 0 });
+    expect(kind).toBe("recipe_change");
     expect(calls[0]?.body).toMatchObject({
       system: AFTER_RECIPE_SYSTEM_PROMPT,
       output_config: { effort: "low" },
@@ -167,7 +164,7 @@ describe("routing a message sent after a recipe", () => {
           content: [
             {
               type: "text",
-              text: "The recipe, given 5 minutes ago: Kimchi fried rice, which makes 4 portions. Its ingredients: Rice, Eggs.\n\nThe user's message: no egg",
+              text: "The recipe just given: Kimchi fried rice. Its ingredients: Rice, Eggs.\n\nThe user's message: no egg",
             },
           ],
         },
@@ -185,7 +182,7 @@ describe("routing a message sent after a short answer", () => {
             type: "message",
             role: "assistant",
             model: "test-model",
-            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change", portions: 0, corrected: 0 }) }],
+            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change" }) }],
             stop_reason: "end_turn",
             usage: { input_tokens: 1, output_tokens: 1 },
           })
@@ -196,21 +193,18 @@ describe("routing a message sent after a short answer", () => {
     await estimator.routeAfterRecipe({
       text: "courgette",
       title: "Curry",
-      portions: 1,
       ingredients: ["Chicken"],
       offered: ["courgette (160 g)", "baby corn (150 g)"],
-      minutesAgo: 5,
-      logged: [],
     });
 
     const { messages } = calls[0]?.body as { messages: { content: { text: string }[] }[] };
     expect(messages[0]!.content[0]!.text).toBe(
-      "The recipe, given 5 minutes ago: Curry, which makes 1 portion. Its ingredients: Chicken.\nThe bot then offered these in place of an ingredient the user removed: courgette (160 g), baby corn (150 g).\n\nThe user's message: courgette",
+      "The recipe just given: Curry. Its ingredients: Chicken.\nThe bot then offered these in place of an ingredient the user removed: courgette (160 g), baby corn (150 g).\n\nThe user's message: courgette",
     );
   });
 });
 
-describe("what the model is told about a recipe that was eaten", () => {
+describe("what the model is told about several photos", () => {
   const answerWith = (value: object) => stubMessages(value);
   const textOf = (body: unknown) =>
     (body as { messages: { content: { type: string; text?: string }[] }[] }).messages[0]!.content.at(-1)!.text;
@@ -224,33 +218,6 @@ describe("what the model is told about a recipe that was eaten", () => {
     note: "",
     source: "",
   };
-
-  it("includes its numbers in a meal with it", async () => {
-    const calls = answerWith(meal);
-
-    await make().estimate({ text: "chili and milk", recipe: "Turkey chili, 725 kcal, 55 g protein" });
-
-    expect(textOf(calls[0]?.body)).toBe(
-      "What the user wrote about this meal: chili and milk\n\nThis meal includes a recipe of theirs. One portion of it is: Turkey chili, 725 kcal, 55 g protein. Use these figures for it, scaled to what they ate, as one item.",
-    );
-  });
-
-  it("includes what was logged after the recipe when asking what a message is about", async () => {
-    const calls = answerWith({ kind: "meal", portions: 0, corrected: 0 });
-
-    await make().routeAfterRecipe({
-      text: "had the chili",
-      title: "Turkey chili",
-      portions: 4,
-      ingredients: ["Turkey"],
-      offered: [],
-      minutesAgo: 90,
-      logged: ["Rice, 200 kcal, 5 minutes ago", "Turkey chili, 725 kcal, 30 minutes ago"],
-      checked: "Burger",
-    });
-
-    expect(textOf(calls[0]?.body)).toContain("\nMeals logged today after the recipe:\n1. Rice, 200 kcal, 5 minutes ago\n2. Turkey chili, 725 kcal, 30 minutes ago\nChecked after that, but not logged: Burger\n");
-  });
 
   it("says that several photos are of one meal", async () => {
     const calls = answerWith(meal);

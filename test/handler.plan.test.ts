@@ -411,7 +411,7 @@ describe("/recipe with a plan", () => {
       { request: "rice", aim: { calories: 690, protein_g: 42 } },
     ]);
     expect(bot.telegram.lastText.split("\n")[1]).toBe(
-      "Makes 2 portions. Each: 360 kcal, 7 g protein (aim 690 kcal, 42 g)",
+      "Makes 2 portions. Each: 360 kcal, 7 g protein (aim 690 kcal, 42 g protein)",
     );
   });
 

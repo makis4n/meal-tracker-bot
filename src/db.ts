@@ -109,11 +109,20 @@ export interface AsideRow {
 
 export type NewAside = Omit<AsideRow, "id" | "meal_id">;
 
-export interface Totals {
+/** A day's sums. Carbs and fat are those of the meals that have them, or null if none has. */
+export interface Totals extends CarbsAndFat {
   calories: number;
   protein_g: number;
   count: number;
+  /** How many of the meals have no carbs or fat, being from before those were tracked. */
+  without_carbs_fat: number;
 }
+
+// For a day without meals the sums are 0 and not unknown.
+const TOTAL_COLUMNS = `COALESCE(SUM(calories), 0) AS calories, COALESCE(SUM(protein_g), 0) AS protein_g,
+  CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(carbs_g) END AS carbs_g,
+  CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(fat_g) END AS fat_g,
+  COUNT(*) AS count, COUNT(*) - COUNT(carbs_g + fat_g) AS without_carbs_fat`;
 
 export interface Targets {
   calories: number | null;
@@ -515,26 +524,6 @@ export async function linkedText(
 }
 
 /**
- * List the meals logged after an instant, whatever day they count towards.
- *
- * @param db Database.
- * @param chatId Chat id.
- * @param after Unix seconds, exclusive.
- * @returns At most ten meals, the last logged first.
- */
-export async function mealsLoggedAfter(
-  db: D1Database,
-  chatId: number,
-  after: number,
-): Promise<MealRow[]> {
-  const { results } = await db
-    .prepare("SELECT * FROM meals WHERE chat_id = ? AND logged_at > ? ORDER BY id DESC LIMIT 10")
-    .bind(chatId, after)
-    .all<MealRow>();
-  return results;
-}
-
-/**
  * Make a meal count towards another day.
  *
  * @param db Database.
@@ -660,12 +649,11 @@ export async function mealsSince(
 export async function totalsForDate(db: D1Database, chatId: number, date: string): Promise<Totals> {
   const row = await db
     .prepare(
-      `SELECT COALESCE(SUM(calories), 0) AS calories, COALESCE(SUM(protein_g), 0) AS protein_g,
-         COUNT(*) AS count FROM meals WHERE chat_id = ? AND local_date = ?`,
+      `SELECT ${TOTAL_COLUMNS} FROM meals WHERE chat_id = ? AND local_date = ?`,
     )
     .bind(chatId, date)
     .first<Totals>();
-  return row ?? { calories: 0, protein_g: 0, count: 0 };
+  return row!; // An aggregate always gives one row.
 }
 
 /**
@@ -685,8 +673,8 @@ export async function totalsByDate(
 ): Promise<(Totals & { local_date: string })[]> {
   const { results } = await db
     .prepare(
-      `SELECT local_date, SUM(calories) AS calories, SUM(protein_g) AS protein_g, COUNT(*) AS count
-       FROM meals WHERE chat_id = ? AND local_date BETWEEN ? AND ?
+      `SELECT local_date, ${TOTAL_COLUMNS} FROM meals
+       WHERE chat_id = ? AND local_date BETWEEN ? AND ?
        GROUP BY local_date ORDER BY local_date`,
     )
     .bind(chatId, fromDate, toDate)

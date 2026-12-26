@@ -24,7 +24,7 @@ const NOT_A_RECIPE =
   "I couldn't make a recipe from that. Name a dish, plus any ingredients you have.";
 const NOT_TIED = "That isn't a logged meal or a recipe.";
 const NO_TARGETS = "No targets set, so portions aren't sized to them. /goal 1950 150 sets them.";
-const HINT = "Reply with a change, or /save <name> to keep one portion.";
+const HINT = "Reply with a change. To log a portion: /save dinner, then send dinner.";
 const MISSED_AIM = "Couldn't get within 10% of your aim with these ingredients.";
 
 /** Sums to 2,328.1 kcal and 218.73 g protein, so 582 kcal and 54.7 g in each of 4 portions. */
@@ -112,7 +112,7 @@ describe("/recipe reply", () => {
       replyTo: 2,
       text: [
         "Kimchi fried rice with chicken",
-        "Makes 4 portions. Each: 582 kcal, 55 g protein (aim 733 kcal, 50 g)",
+        "Makes 4 portions. Each: 582 kcal, 55 g protein (aim 733 kcal, 50 g protein)",
         "",
         "Ingredients (whole batch, raw weights)",
         "• Chicken breast, 840 g",
@@ -398,11 +398,8 @@ describe("messages around a recipe", () => {
       {
         text: "no egg",
         title: friedRice.title,
-        portions: 4,
         ingredients: friedRice.ingredients.map((item) => item.name),
         offered: [],
-        minutesAgo: 0,
-        logged: [],
       },
     ]);
     expect(bot.estimator.recipeRevisions).toMatchObject([

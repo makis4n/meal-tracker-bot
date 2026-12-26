@@ -102,8 +102,8 @@ describe("/suggest", () => {
     expect(telegram.lastText).toBe(
       [
         "Bastard Burgers, for about 650 kcal and 50 g protein:",
-        "1. Single cheeseburger, no fries: 520 kcal, 28 g protein. Lean for a burger.",
-        "2. Chicken salad: ~450 kcal, ~38 g protein. Most protein for the calories.",
+        "1. Single cheeseburger, no fries: 520 kcal, 28 g protein, 40 g carbs, 27 g fat. Lean for a burger.",
+        "2. Chicken salad: ~450 kcal, ~38 g protein, ~20 g carbs, ~24 g fat. Most protein for the calories.",
         "",
         "~ means estimated.",
         "Send an option's number to log it.",

@@ -19,7 +19,8 @@ const curry: MealEstimate = {
   note: "",
   source: "",
 };
-const CURRY_LINE = "Chicken curry: 510 kcal, 51 g protein, 57.4 g carbs, 6 g fat";
+const CURRY_FIGURES = "510 kcal, 51 g protein, 57.4 g carbs, 6 g fat";
+const CURRY_LINE = `Chicken curry: ${CURRY_FIGURES}`;
 
 const firstLine = (bot: ReturnType<typeof createBot>) => bot.telegram.lastText.split("\n")[0];
 
@@ -31,35 +32,67 @@ async function withCurry() {
 }
 
 describe("carbs and fat of a meal", () => {
-  it("are summed from the items, stored, and shown in the meal's total only", async () => {
+  it("are summed from the items, stored, and shown for the meal, its items and the day", async () => {
     const bot = await withCurry();
 
     expect(await meals()).toMatchObject([{ carbs_g: 57.4, fat_g: 6 }]);
     expect(bot.telegram.lastText).toBe(
       [
         CURRY_LINE,
-        "• Chicken, 150 g: 250 kcal, 46 g",
-        "• Rice, 200 g: 260 kcal, 5 g",
+        "• Chicken, 150 g: 250 kcal, 46 g P, 0 g C, 5.4 g F",
+        "• Rice, 200 g: 260 kcal, 5 g P, 57.3 g C, 0.6 g F",
         "Confidence: high.",
         "",
-        "Today: 510 kcal · 51 g protein",
+        "Today: 510 kcal · 51 g protein · 57.4 g carbs · 6 g fat",
         "Reply to correct it.",
       ].join("\n"),
     );
   });
 
-  it.each(["/today", "/week", "/undo", "/save curry", "/meals", "/plan"])(
-    "are not mentioned by %s",
-    async (text) => {
-      const bot = await withCurry();
-      await bot.send({ text: "/save lunch" });
+  it.each([
+    ["/today", "1. Chicken curry: 510 kcal, 51 g P, 57.4 g C, 6 g F"],
+    ["/today", "Today: 510 kcal · 51 g protein · 57.4 g carbs · 6 g fat"],
+    ["/week", "Mon 21 Dec: 510 kcal, 51 g P, 57.4 g C, 6 g F"],
+    ["/undo", `Removed: Chicken curry (${CURRY_FIGURES}).`],
+    ["/save curry", `Saved "curry" as number 2: Chicken curry, ${CURRY_FIGURES}. Send`],
+    ["/meals", `1. lunch: ${CURRY_FIGURES}`],
+    ["/daily", `Every day: lunch (${CURRY_FIGURES})`],
+  ])("are shown by %s", async (text, line) => {
+    const bot = await withCurry();
+    await bot.send({ text: "/save lunch" });
+    if (text === "/daily") await bot.send({ text: "/daily lunch" });
 
-      await bot.send({ text });
+    await bot.send({ text });
 
-      expect(bot.telegram.lastText).toMatch(/\d/);
-      expect(bot.telegram.lastText).not.toMatch(/carb|fat|57\.4/i);
-    },
-  );
+    expect(bot.telegram.lastText).toContain(line);
+  });
+
+  it("carry a + in the day's totals when another meal has none, and are left out when none has", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(estimateOf("Old soup", 200, 10), curry);
+    await bot.send({ photo });
+    expect(bot.telegram.lastText).toContain("Today: 200 kcal · 10 g protein\n");
+
+    await bot.send({ photo });
+
+    expect(bot.telegram.lastText).toContain(
+      "Today: 710 kcal · 61 g protein · 57.4+ g carbs · 6+ g fat",
+    );
+  });
+
+  it.each([
+    ["nothing", [], "Today with it: 510 kcal · 51 g protein · 57.4 g carbs · 6 g fat"],
+    ["a meal without them", [estimateOf("Old soup", 200, 10)], "Today with it: 710 kcal · 61 g protein · 57.4+ g carbs · 6+ g fat"],
+    ["one with them", [estimateOf("Bread", 100, 3, 20, 1)], "Today with it: 610 kcal · 54 g protein · 77.4 g carbs · 7 g fat"],
+  ])("are added up by /check after %s", async (_label, before, line) => {
+    const bot = createBot();
+    bot.estimator.willReturn(...before, curry);
+    for (const _ of before) await bot.send({ photo });
+
+    await bot.send({ text: "/check curry" });
+
+    expect(bot.telegram.lastText).toContain(line);
+  });
 
   it("are replaced by a correction", async () => {
     const bot = await withCurry();
@@ -141,7 +174,6 @@ describe("carbs and fat of a suggested option", () => {
       note: "",
     });
     await bot.send({ text: "/suggest diner" });
-    expect(bot.telegram.lastText).not.toMatch(/carb|g fat/i);
 
     await bot.send({ text: "1" });
 
@@ -164,12 +196,12 @@ describe("carbs and fat of a recipe", () => {
     user_set_portions: false,
   };
 
-  it("are stored for one portion but not shown, and come with it when it is logged", async () => {
+  it("are shown and stored for one portion, and come with it when it is logged", async () => {
     const bot = createBot();
     bot.estimator.willCook(stew);
 
     await bot.send({ text: "/recipe stew" });
-    expect(bot.telegram.lastText).not.toMatch(/carb|g fat/i);
+    expect(bot.telegram.lastText).toContain("Each: 450 kcal, 34 g protein, 33 g carbs, 21 g fat\n");
     expect(await rows("SELECT carbs_g, fat_g FROM recipes")).toEqual([{ carbs_g: 32.5, fat_g: 20.5 }]);
 
     await bot.send({ text: "/save stew" });

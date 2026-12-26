@@ -11,7 +11,13 @@ interface Macros {
   protein_g: number;
 }
 
-interface NamedMeal extends Macros {
+/** Calories and protein with carbs and fat, which are null where unknown. */
+type FullMacros = Macros & CarbsAndFat;
+
+/** Sums over meals, of which some may have no carbs and fat. */
+type SummedMacros = FullMacros & { without_carbs_fat: number };
+
+interface NamedMeal extends FullMacros {
   description: string;
 }
 
@@ -32,11 +38,44 @@ export function shownOptions(suggestions: Suggestions): Suggestions["options"] {
 const kcal = (value: number) => Math.round(value).toLocaleString("en-US");
 const grams = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
 
-// Protein is shown in whole grams for recipes; the stored portion keeps its decimal.
+const LONG = { protein: "protein", carbs: "carbs", fat: "fat" };
+// For lists, under or over a line with the long names in the same order.
+const SHORT = { protein: "P", carbs: "C", fat: "F" };
+
+/**
+ * Carbs and fat as ", 60 g carbs, 12 g fat", or "" if unknown. With `isPartial`, a "+" says that
+ * there was more, in meals that have none.
+ */
+function carbsAndFat(
+  { carbs_g, fat_g }: CarbsAndFat,
+  names = LONG,
+  { isPartial = false, separator = ", ", format = grams } = {},
+): string {
+  if (carbs_g === null || fat_g === null) return "";
+  const more = isPartial ? "+" : "";
+  return `${separator}${format(carbs_g)}${more} g ${names.carbs}${separator}${format(fat_g)}${more} g ${names.fat}`;
+}
+
+/**
+ * A meal's figures in one phrase.
+ *
+ * @param meal The figures.
+ * @returns For example "640 kcal, 42 g protein, 60 g carbs, 12 g fat". Unknown carbs and fat are
+ *   left out.
+ */
+export function formatMacros(meal: FullMacros): string {
+  return `${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein${carbsAndFat(meal)}`;
+}
+
+/** The same with short names, for lists. */
+const shortMacros = (meal: FullMacros, isPartial = false) =>
+  `${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g ${SHORT.protein}${carbsAndFat(meal, SHORT, { isPartial })}`;
+
+// Recipes are shown in whole grams; the stored portion keeps its decimal.
 const whole = (value: number) => Math.round(value).toLocaleString("en-US");
-const recipePortion = (portion: Macros, aim: Macros | null) => {
-  const aimText = aim ? ` (aim ${kcal(aim.calories)} kcal, ${whole(aim.protein_g)} g)` : "";
-  return `${kcal(portion.calories)} kcal, ${whole(portion.protein_g)} g protein${aimText}`;
+const recipePortion = (portion: FullMacros, aim: Macros | null) => {
+  const aimText = aim ? ` (aim ${kcal(aim.calories)} kcal, ${whole(aim.protein_g)} g protein)` : "";
+  return `${kcal(portion.calories)} kcal, ${whole(portion.protein_g)} g protein${carbsAndFat(portion, LONG, { format: whole })}${aimText}`;
 };
 const MISSED_AIM = "Couldn't get within 10% of your aim with these ingredients.";
 
@@ -63,35 +102,33 @@ export function formatDateLabel(date: string): string {
  * @param label "Today" or a date label.
  * @param totals The day's totals.
  * @param targets Daily targets, or null.
- * @returns One line of text.
+ * @returns One line of text. A "+" after carbs and fat says that some meals have none.
  */
-export function formatTotalsLine(label: string, totals: Macros, targets: Targets | null): string {
+export function formatTotalsLine(
+  label: string,
+  totals: SummedMacros,
+  targets: Targets | null,
+): string {
   const calorieTarget = targets?.calories == null ? "" : ` / ${kcal(targets.calories)}`;
   const proteinTarget = targets?.protein_g == null ? "" : ` / ${grams(targets.protein_g)}`;
-  return `${label}: ${kcal(totals.calories)}${calorieTarget} kcal · ${grams(totals.protein_g)}${proteinTarget} g protein`;
+  return `${label}: ${kcal(totals.calories)}${calorieTarget} kcal · ${grams(totals.protein_g)}${proteinTarget} g protein${carbsAndFat(totals, LONG, { isPartial: totals.without_carbs_fat > 0, separator: " · " })}`;
 }
 
-type EstimatedMeal = Macros &
-  CarbsAndFat &
+type EstimatedMeal = FullMacros &
   Pick<MealEstimate, "description" | "items" | "confidence" | "note">;
 
-/**
- * A meal's total, its items and the confidence in them. This is the only text that gives carbs
- * and fat: lists, daily totals and targets are about calories and protein. Unknown ones are
- * left out.
- */
+/** A meal's total, its items and the confidence in them. */
 function mealLines(meal: EstimatedMeal): string[] {
   const shown =
     meal.items.length > MAX_ITEM_LINES ? meal.items.slice(0, MAX_ITEM_LINES - 1) : meal.items;
   const hidden = meal.items.length - shown.length;
-  const carbs = meal.carbs_g === null ? "" : `, ${grams(meal.carbs_g)} g carbs`;
-  const fat = meal.fat_g === null ? "" : `, ${grams(meal.fat_g)} g fat`;
   return [
-    `${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein${carbs}${fat}`,
+    `${meal.description}: ${formatMacros(meal)}`,
     ...shown.map((item) => {
       // A suggested menu item is logged without a weight.
       const weight = item.grams > 0 ? `, ${grams(item.grams)} g` : "";
-      return `• ${item.name}${weight}: ${kcal(item.calories)} kcal, ${grams(item.protein_g)} g`;
+      const { calories, protein_g, carbs_g = null, fat_g = null } = item;
+      return `• ${item.name}${weight}: ${shortMacros({ calories, protein_g, carbs_g, fat_g })}`;
     }),
     ...(hidden > 0 ? [`…and ${hidden} more`] : []),
     [`Confidence: ${meal.confidence}.`, meal.note].filter(Boolean).join(" "),
@@ -117,7 +154,7 @@ const UPDATED_LINES = {
 export function formatEstimateReply(input: {
   meal: EstimatedMeal;
   dayLabel: string;
-  totals: Macros;
+  totals: SummedMacros;
   targets: Targets | null;
   /** Set when an existing meal was changed, so the owner can see nothing was added. */
   updated?: "correction" | "photo";
@@ -146,13 +183,13 @@ export function formatEstimateReply(input: {
 export function formatCorrectionUndone(input: {
   meal: NamedMeal;
   dayLabel: string;
-  totals: Macros;
+  totals: SummedMacros;
   targets: Targets | null;
   next: { kind: "correction" | "meal"; description: string } | null;
 }): string {
   const { meal, next } = input;
   return [
-    `Correction undone. Back to: ${meal.description} (${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein).`,
+    `Correction undone. Back to: ${meal.description} (${formatMacros(meal)}).`,
     "",
     formatTotalsLine(input.dayLabel, input.totals, input.targets),
     ...(next?.kind === "correction" ? [`/undo again undoes the correction to ${next.description}.`] : []),
@@ -172,7 +209,7 @@ export function formatCorrectionUndone(input: {
 export function formatCheckReply(input: {
   dayLabel?: string;
   meal: EstimatedMeal;
-  totals: Macros;
+  totals: SummedMacros;
   targets: Targets | null;
 }): string {
   return [
@@ -214,11 +251,13 @@ export function formatSuggestions(input: {
   const { suggestions, budget, light } = input;
   const shown = shownOptions(suggestions);
   const estimated = shown.filter((option) => option.estimated).length;
+  const hasMark = shown.some((option) => option.estimated || option.carbs_fat_estimated);
   const lines = shown.map((option, i) => {
     const mark = option.estimated ? "~" : "";
     const reason = option.reason.trim();
     const sentence = reason && !/[.!?]$/.test(reason) ? `${reason}.` : reason;
-    const figures = `${mark}${kcal(option.calories)} kcal, ${mark}${whole(option.protein_g)} g protein.`;
+    const side = option.estimated || option.carbs_fat_estimated ? "~" : "";
+    const figures = `${mark}${kcal(option.calories)} kcal, ${mark}${whole(option.protein_g)} g protein, ${side}${whole(option.carbs_g)} g carbs, ${side}${whole(option.fat_g)} g fat.`;
     return [`${i + 1}. ${option.name}: ${figures}`, sentence].filter(Boolean).join(" ");
   });
   return [
@@ -228,7 +267,7 @@ export function formatSuggestions(input: {
       : `${suggestions.restaurant}, most protein for the calories:`,
     ...lines,
     "",
-    ...(estimated === 0
+    ...(!hasMark
       ? []
       : [
           estimated === shown.length
@@ -257,7 +296,7 @@ export function formatSuggestions(input: {
 export function formatRecipeReply(input: {
   title: string;
   portions: number;
-  portion: Macros;
+  portion: FullMacros;
   ingredients: { name: string; grams: number; measure?: string }[];
   steps: string[];
   note: string;
@@ -290,7 +329,7 @@ export function formatRecipeReply(input: {
             : "No targets set, so portions aren't sized to them. /goal 1950 150 sets them.",
         ]),
     ...(input.missedAim ? [MISSED_AIM] : []),
-    "Reply with a change, or /save <name> to keep one portion.",
+    "Reply with a change. To log a portion: /save dinner, then send dinner.",
   ].join("\n");
 }
 
@@ -328,20 +367,25 @@ export function formatRecipeChangeReply(input: {
  */
 export function formatDaySummary(
   meals: NamedMeal[],
-  totals: Macros,
+  totals: SummedMacros,
   targets: Targets | null,
   day: "Today" | "Yesterday" = "Today",
 ): string {
   // Numbered, so that /undo can name a meal by its place in this list.
   const lines = meals.map(
     (meal, index) =>
-      `${index + 1}. ${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g`,
+      `${index + 1}. ${meal.description}: ${shortMacros(meal)}`,
   );
   return [
     ...(lines.length > 0 ? lines : [`Nothing logged ${day.toLowerCase()}.`]),
     "",
     formatTotalsLine(day, totals, targets),
-    ...(day === "Yesterday" && lines.length > 0 ? ["/undo yesterday 1 removes number 1."] : []),
+    ...(day === "Yesterday"
+      ? [
+          ...(lines.length > 0 ? ["/undo yesterday 1 removes number 1."] : []),
+          'Forgot something? Send it with the day: "yesterday: pizza".',
+        ]
+      : []),
   ].join("\n");
 }
 
@@ -360,13 +404,13 @@ export function formatSavedReply(
   replaced: boolean,
   number: number,
 ): string {
-  return `${replaced ? "Replaced" : "Saved"} "${name}" as number ${number}: ${meal.description}, ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein. Send ${number} or "${name}" to log it again.`;
+  return `${replaced ? "Replaced" : "Saved"} "${name}" as number ${number}: ${meal.description}, ${formatMacros(meal)}. Send ${number} or "${name}" to log it again.`;
 }
 
-type NumberedMeal = Macros & { name: string; number: number; daily: number };
+type NumberedMeal = FullMacros & { name: string; number: number; daily: number };
 
 const savedMealLine = (meal: NumberedMeal) =>
-  `${meal.number}. ${meal.name}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein${meal.daily ? " (daily)" : ""}`;
+  `${meal.number}. ${meal.name}: ${formatMacros(meal)}${meal.daily ? " (daily)" : ""}`;
 
 /**
  * The list of saved meals, for /meals.
@@ -400,12 +444,12 @@ export function formatForgotReply(name: string, remaining: NumberedMeal[]): stri
   );
 }
 
-type DailyMeal = Macros & { name: string };
+type DailyMeal = FullMacros & { name: string };
 
 const dailyLine = (daily: DailyMeal[]) => {
   if (daily.length === 0) return "No daily meals.";
   const meals = daily.map(
-    (meal) => `${meal.name} (${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein)`,
+    (meal) => `${meal.name} (${formatMacros(meal)})`,
   );
   return `Every day: ${meals.join(", ")}`;
 };
@@ -476,20 +520,28 @@ export function formatDailyReply(name: string, daily: boolean, result: MealAim):
  * @returns The message text.
  */
 export function formatWeek(
-  days: { date: string; totals: Macros | null }[],
+  days: { date: string; totals: SummedMacros | null }[],
   trend: WeightTrend | null = null,
 ): string {
   const lines = days.map(({ date, totals }) => {
-    const value = totals ? `${kcal(totals.calories)} kcal, ${grams(totals.protein_g)} g` : "–";
+    const value = totals ? shortMacros(totals, totals.without_carbs_fat > 0) : "–";
     return `${formatDateLabel(date)}: ${value}`;
   });
   const logged = days.slice(0, -1).flatMap((day) => (day.totals ? [day.totals] : []));
   if (logged.length > 0) {
-    const average = (pick: (totals: Macros) => number) =>
-      logged.reduce((sum, totals) => sum + pick(totals), 0) / logged.length;
+    const average = (key: "calories" | "protein_g" | "carbs_g" | "fat_g") =>
+      logged.reduce((sum, totals) => sum + (totals[key] ?? 0), 0) / logged.length;
+    // An average that leaves out some meals would be too low, so then there is none.
+    const isComplete = logged.every((totals) => totals.without_carbs_fat === 0);
+    const averages = {
+      calories: average("calories"),
+      protein_g: average("protein_g"),
+      carbs_g: isComplete ? average("carbs_g") : null,
+      fat_g: isComplete ? average("fat_g") : null,
+    };
     lines.push(
       "",
-      `Average over ${logged.length} ${logged.length === 1 ? "day" : "days"}, not counting today: ${kcal(average((t) => t.calories))} kcal, ${grams(average((t) => t.protein_g))} g`,
+      `Average over ${logged.length} ${logged.length === 1 ? "day" : "days"}, not counting today: ${shortMacros(averages)}`,
     );
   }
   if (trend) lines.push("", formatWeightTrend(trend));
@@ -612,8 +664,8 @@ export function helpText(isNew = false): string {
   return [
     ...(isNew ? ["New here? Send /targets first to get your daily targets.", ""] : []),
     "<b>Log a meal</b>",
-    "Send a photo or describe what you ate.",
-    "Adding weights makes it more accurate.",
+    "Send a photo or describe it, ideally with weights.",
+    "Forgot one? Name the day, like yesterday: pizza",
     "Name a restaurant or brand and I'll look it up.",
     "Wrong? Send the correction as your next message.",
     "/undo - undo the last correction or meal",
@@ -631,12 +683,12 @@ export function helpText(isNew = false): string {
     "",
     "<b>Saved meals</b>",
     "/save breakfast - save the last meal",
-    "/meals - list them. 1 logs one, 2 x 1 logs two",
+    "/meals - list them; send a number to log one",
     "/forget breakfast - delete one",
     "",
     "<b>Recipes</b>",
     "/recipe japanese curry - sized to your targets",
-    "Reply to change it, or say how much you ate.",
+    "Reply to change it. /save it to log a portion.",
     "",
     "<b>Settings</b>",
     "/goal 1950 150 - set daily kcal and protein",

@@ -5,7 +5,6 @@ import {
   parseCommand,
   isOnlyGoal,
   parseGoalNumbers,
-  parseMultiple,
   parseMealNumber,
   parseOptionChoice,
 } from "../src/commands";
@@ -190,13 +189,13 @@ describe("sourceUrl", () => {
 
 describe("formatTotalsLine", () => {
   it("shows totals alone without targets, with thousands separators", () => {
-    expect(formatTotalsLine("Today", { calories: 12345.4, protein_g: 80.25 }, null)).toBe(
+    expect(formatTotalsLine("Today", { calories: 12345.4, protein_g: 80.25, carbs_g: null, fat_g: null, without_carbs_fat: 1 }, null)).toBe(
       "Today: 12,345 kcal · 80.3 g protein",
     );
   });
 
   it("shows only the target that is set", () => {
-    const totals = { calories: 500, protein_g: 20 };
+    const totals = { calories: 500, protein_g: 20, carbs_g: null, fat_g: null, without_carbs_fat: 1 };
 
     expect(formatTotalsLine("Today", totals, { calories: null, protein_g: 150 })).toBe(
       "Today: 500 kcal · 20 / 150 g protein",
@@ -223,7 +222,7 @@ describe("formatEstimateReply", () => {
         note,
       },
       dayLabel: "Today",
-      totals: { calories: 3100, protein_g: 120 },
+      totals: { calories: 3100, protein_g: 120, carbs_g: 260, fat_g: 95.5, without_carbs_fat: 1 },
       targets: { calories: 2200, protein_g: 150 },
     });
 
@@ -231,10 +230,10 @@ describe("formatEstimateReply", () => {
     expect(reply(1, "Portion unclear.")).toBe(
       [
         "Feast: 2,500 kcal, 90 g protein, 210 g carbs, 80.3 g fat",
-        "• Item 1, 100 g: 100 kcal, 5 g",
+        "• Item 1, 100 g: 100 kcal, 5 g P",
         "Confidence: low. Portion unclear.",
         "",
-        "Today: 3,100 / 2,200 kcal · 120 / 150 g protein",
+        "Today: 3,100 / 2,200 kcal · 120 / 150 g protein · 260+ g carbs · 95.5+ g fat",
         "Reply to correct it.",
       ].join("\n"),
     );
@@ -275,15 +274,15 @@ describe("item lines", () => {
     confidence: "low" as const,
     note: "",
   };
-  const totals = { calories: 550, protein_g: 40 };
+  const totals = { calories: 550, protein_g: 40, carbs_g: null, fat_g: null, without_carbs_fat: 1 };
 
   it.each([
     ["the estimate reply", formatEstimateReply({ meal, totals, targets: null, dayLabel: "Today" })],
     ["the check reply", formatCheckReply({ meal, totals, targets: null })],
   ])("leave out the weight only for an item without one in %s", (_label, text) => {
     expect(text.split("\n").slice(1, 3)).toEqual([
-      "• Salad: 450 kcal, 38 g",
-      "• Bread, 40 g: 100 kcal, 2 g",
+      "• Salad: 450 kcal, 38 g P",
+      "• Bread, 40 g: 100 kcal, 2 g P",
     ]);
   });
 });
@@ -296,17 +295,36 @@ describe("formatWeek", () => {
   it("averages the logged days before today, in the singular for one", () => {
     const text = formatWeek([
       { date: "2026-12-19", totals: null },
-      { date: "2026-12-20", totals: { calories: 1800, protein_g: 100 } },
-      { date: "2026-12-21", totals: { calories: 300, protein_g: 10 } },
+      { date: "2026-12-20", totals: { calories: 1800, protein_g: 100, carbs_g: null, fat_g: null, without_carbs_fat: 1 } },
+      { date: "2026-12-21", totals: { calories: 300, protein_g: 10, carbs_g: null, fat_g: null, without_carbs_fat: 1 } },
     ]);
 
-    expect(text).toContain("Average over 1 day, not counting today: 1,800 kcal, 100 g");
+    expect(text).toContain("Average over 1 day, not counting today: 1,800 kcal, 100 g P");
+  });
+
+  it("shows carbs and fat, with a + where some meals have none, and averages only complete days", () => {
+    const day = (date: string, carbs_g: number, without_carbs_fat = 0) => ({
+      date,
+      totals: { calories: 2000, protein_g: 150, carbs_g, fat_g: 60, without_carbs_fat },
+    });
+    const today = day("2026-12-21", 50);
+
+    expect(formatWeek([day("2026-12-19", 200), day("2026-12-20", 220), today]).split("\n")).toEqual([
+      "Sat 19 Dec: 2,000 kcal, 150 g P, 200 g C, 60 g F",
+      "Sun 20 Dec: 2,000 kcal, 150 g P, 220 g C, 60 g F",
+      "Mon 21 Dec: 2,000 kcal, 150 g P, 50 g C, 60 g F",
+      "",
+      "Average over 2 days, not counting today: 2,000 kcal, 150 g P, 210 g C, 60 g F",
+    ]);
+    const partial = formatWeek([day("2026-12-19", 200), day("2026-12-20", 90, 1), today]);
+    expect(partial).toContain("Sun 20 Dec: 2,000 kcal, 150 g P, 90+ g C, 60+ g F");
+    expect(partial).toMatch(/not counting today: 2,000 kcal, 150 g P$/);
   });
 
   it("gives no average when only today has meals", () => {
-    const text = formatWeek([{ date: "2026-12-21", totals: { calories: 300, protein_g: 10 } }]);
+    const text = formatWeek([{ date: "2026-12-21", totals: { calories: 300, protein_g: 10, carbs_g: null, fat_g: null, without_carbs_fat: 1 } }]);
 
-    expect(text).toBe("Mon 21 Dec: 300 kcal, 10 g");
+    expect(text).toBe("Mon 21 Dec: 300 kcal, 10 g P");
   });
 });
 
@@ -649,16 +667,16 @@ describe("formatCheckReply", () => {
           confidence: "low",
           note: "Size is a guess.",
         },
-        totals: { calories: 1550, protein_g: 85 },
+        totals: { calories: 1550, protein_g: 85, carbs_g: 90, fat_g: 70, without_carbs_fat: 0 },
         targets: { calories: 1950, protein_g: 150 },
       }),
     ).toBe(
       [
         "Burger: 650 kcal, 45 g protein, 0 g carbs, 51 g fat",
-        "• Patty, 150 g: 650 kcal, 45 g",
+        "• Patty, 150 g: 650 kcal, 45 g P",
         "Confidence: low. Size is a guess.",
         "",
-        "Not logged. Today with it: 1,550 / 1,950 kcal · 85 / 150 g protein",
+        "Not logged. Today with it: 1,550 / 1,950 kcal · 85 / 150 g protein · 90 g carbs · 70 g fat",
         'Send "log it" to log it.',
       ].join("\n"),
     );
@@ -685,7 +703,7 @@ describe("formatSuggestions", () => {
       suggestions: { found: true, restaurant: "Diner", options: [option()], note: "", ...fields },
       budget,
     }).split("\n");
-  const PUBLISHED = "1. Salad: 450 kcal, 38 g protein. Lean.";
+  const PUBLISHED = "1. Salad: 450 kcal, 38 g protein, 20 g carbs, 24 g fat. Lean.";
   const LAST = "Send an option's number to log it.";
 
   it("shows the budget in the heading, with a thousands separator", () => {
@@ -700,9 +718,18 @@ describe("formatSuggestions", () => {
 
   it("says they are all estimates when none is published", () => {
     expect(format({ options: [option({ estimated: true })] }).slice(1)).toEqual([
-      "1. Salad: ~450 kcal, ~38 g protein. Lean.",
+      "1. Salad: ~450 kcal, ~38 g protein, ~20 g carbs, ~24 g fat. Lean.",
       "",
       "All figures are estimates.",
+      LAST,
+    ]);
+  });
+
+  it("marks carbs and fat that are estimated beside published figures", () => {
+    expect(format({ options: [option({ carbs_fat_estimated: true })] }).slice(1)).toEqual([
+      "1. Salad: 450 kcal, 38 g protein, ~20 g carbs, ~24 g fat. Lean.",
+      "",
+      "~ means estimated.",
       LAST,
     ]);
   });
@@ -712,7 +739,7 @@ describe("formatSuggestions", () => {
 
     const lines = format({ options: [...four, option({ name: "Fifth", estimated: true })] });
 
-    expect(lines.slice(4)).toEqual(["4. Salad: 450 kcal, 38 g protein. Lean.", "", LAST]);
+    expect(lines.slice(4)).toEqual(["4. Salad: 450 kcal, 38 g protein, 20 g carbs, 24 g fat. Lean.", "", LAST]);
   });
 
   it.each([
@@ -723,7 +750,7 @@ describe("formatSuggestions", () => {
     ["Lean?", " Lean?"],
   ])("punctuates the reason %j", (reason, shown) => {
     expect(format({ options: [option({ reason })] })[1]).toBe(
-      `1. Salad: 450 kcal, 38 g protein.${shown}`,
+      `1. Salad: 450 kcal, 38 g protein, 20 g carbs, 24 g fat.${shown}`,
     );
   });
 
@@ -733,38 +760,9 @@ describe("formatSuggestions", () => {
 
   it("separates thousands in kcal and shows protein as a whole number", () => {
     expect(format({ options: [option({ calories: 1249.6, protein_g: 37.6 })] })[1]).toBe(
-      "1. Salad: 1,250 kcal, 38 g protein. Lean.",
+      "1. Salad: 1,250 kcal, 38 g protein, 20 g carbs, 24 g fat. Lean.",
     );
   });
-});
-
-describe("parseMultiple", () => {
-  it.each([
-    ["2 shakes", 2, ["shakes", "shake"]],
-    ["2x shake", 2, ["shake"]],
-    ["2 x Shake.", 2, ["shake"]],
-    ["shake x2", 2, ["shake"]],
-    ["shake × 3", 3, ["shake"]],
-    ["1.5 oats", 1.5, ["oats", "oat"]],
-    ["1,5 oats", 1.5, ["oats", "oat"]],
-    ["half oats", 0.5, ["oats", "oat"]],
-    ["half of my chili", 0.5, ["chili"]],
-    ["two portions of chili", 2, ["chili"]],
-    ["2 x 1", 2, ["1"]],
-    ["2x1", 2, ["1"]],
-    ["2 x1", 2, ["1"]],
-    ["3×2", 3, ["2"]],
-    ["2 xl burger", 2, ["xl burger"]],
-  ])("reads %j", (text, count, names) => {
-    expect(parseMultiple(text)).toEqual({ count, names });
-  });
-
-  it.each(["shake", "2", "2 1", "0 shakes", "21 shakes", "100 g rice", "", "x2"])(
-    "does not read %j",
-    (text) => {
-      expect(parseMultiple(text)).toBeNull();
-    },
-  );
 });
 
 describe("mealDate", () => {

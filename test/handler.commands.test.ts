@@ -49,7 +49,7 @@ describe("/today", () => {
 
     await send({ text: "/today" });
 
-    expect(telegram.lastText).toBe("Nothing logged today.\n\nToday: 0 kcal · 0 g protein");
+    expect(telegram.lastText).toBe("Nothing logged today.\n\nToday: 0 kcal · 0 g protein · 0 g carbs · 0 g fat");
   });
 
   it("lists only today's meals in the order eaten with their totals", async () => {
@@ -61,7 +61,7 @@ describe("/today", () => {
     await bot.send({ text: "/today" });
 
     expect(bot.telegram.lastText).toBe(
-      "1. Breakfast: 300 kcal, 15 g\n2. Lunch: 600 kcal, 30.5 g\n\nToday: 900 kcal · 45.5 g protein",
+      "1. Breakfast: 300 kcal, 15 g P\n2. Lunch: 600 kcal, 30.5 g P\n\nToday: 900 kcal · 45.5 g protein",
     );
   });
 
@@ -177,8 +177,8 @@ describe("/undo with a number from /today", () => {
       [
         "Removed: Lunch (600 kcal, 30 g protein).",
         "",
-        "1. Breakfast: 300 kcal, 15 g",
-        "2. Dinner: 800 kcal, 45 g",
+        "1. Breakfast: 300 kcal, 15 g P",
+        "2. Dinner: 800 kcal, 45 g P",
         "",
         "Today: 1,100 kcal · 60 g protein",
       ].join("\n"),
@@ -203,7 +203,7 @@ describe("/undo with a number from /today", () => {
     await bot.send({ text: "/undo 1" });
 
     expect(bot.telegram.lastText).toBe(
-      "Removed: Lunch (600 kcal, 30 g protein).\n\nNothing logged today.\n\nToday: 0 kcal · 0 g protein",
+      "Removed: Lunch (600 kcal, 30 g protein).\n\nNothing logged today.\n\nToday: 0 kcal · 0 g protein · 0 g carbs · 0 g fat",
     );
     expect(await meals()).toEqual([]);
   });
@@ -270,7 +270,7 @@ describe("/undo", () => {
 
     await bot.send({ text: "/undo" });
 
-    expect(bot.telegram.lastText).toContain("Sun 20 Dec: 0 kcal · 0 g protein");
+    expect(bot.telegram.lastText).toContain("Sun 20 Dec: 0 kcal · 0 g protein · 0 g carbs · 0 g fat");
   });
 
   it("says there is nothing to undo", async () => {
@@ -294,15 +294,15 @@ describe("/week", () => {
 
     expect(bot.telegram.lastText).toBe(
       [
-        "Tue 15 Dec: 1,000 kcal, 50 g",
+        "Tue 15 Dec: 1,000 kcal, 50 g P",
         "Wed 16 Dec: –",
         "Thu 17 Dec: –",
         "Fri 18 Dec: –",
         "Sat 19 Dec: –",
         "Sun 20 Dec: –",
-        "Mon 21 Dec: 2,000 kcal, 101 g",
+        "Mon 21 Dec: 2,000 kcal, 101 g P",
         "",
-        "Average over 1 day, not counting today: 1,000 kcal, 50 g",
+        "Average over 1 day, not counting today: 1,000 kcal, 50 g P",
       ].join("\n"),
     );
   });

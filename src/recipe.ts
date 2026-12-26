@@ -231,15 +231,11 @@ export function portionRecipe(recipe: Recipe): {
 
 /** What a message sent right after a recipe, without replying to it, is about. */
 export const AfterRecipeSchema = z.object({
-  kind: z.enum(["recipe_change", "ate_recipe", "ate_with_other_food", "corrects_meal", "meal", "other"]),
-  // How much of the recipe was eaten, in its portions. Only for ate_recipe.
-  portions: z.number(),
-  // Which of the listed meals is corrected, from 1. Only for corrects_meal.
-  corrected: z.number(),
+  kind: z.enum(["recipe_change", "ate_recipe", "meal", "other"]),
 });
 
-export type AfterRecipe = z.infer<typeof AfterRecipeSchema>;
+export type AfterRecipeKind = z.infer<typeof AfterRecipeSchema>["kind"];
 
-export const AFTER_RECIPE_SYSTEM_PROMPT = `You route one message in a chat with a meal-tracking bot. The bot has given the user a recipe, and the user has now sent a message that may or may not be about it.
+export const AFTER_RECIPE_SYSTEM_PROMPT = `You route one message in a chat with a meal-tracking bot. The bot has just given the user a recipe, and the user has sent a message without saying what it refers to.
 
-Answer recipe_change if the message asks to alter that recipe: removing, adding or swapping an ingredient, changing an amount, the number of portions, the cooking method or equipment. Short instructions such as "no egg", "less oil" or "make it 6 portions" are recipe changes, and so is naming one of the replacements the bot offered. Answer ate_recipe if the message says the user has eaten that recipe or part of it, such as "ate one portion", "had the chili" or "half a portion of that", and set portions to how many of its portions they ate: 1 when they do not say, 0.5 for half a portion, and all of them for the whole batch. Answer ate_with_other_food if they ate the recipe together with other food or drink. Answer corrects_meal only if meals logged today are listed and the message points back to one of them to change it, with wording such as "only", "actually", "was" or "not": "it was only half a portion", "I only ate half of the chili", "the rice was 200 g". Set corrected to the number of that meal in the list. A plain statement of eating, such as "ate one portion", is newly eaten also when the recipe was logged before: answer ate_recipe. If the message points back to change something logged but no listed meal fits, answer other. Answer meal if the message describes other food or drink the user has had and wants logged. Answer other for anything else. Set portions to 0 unless the answer is ate_recipe, and corrected to 0 unless it is corrects_meal.`;
+Answer recipe_change if the message asks to alter that recipe: removing, adding or swapping an ingredient, changing an amount, the number of portions, the cooking method or equipment. Short instructions such as "no egg", "less oil" or "make it 6 portions" are recipe changes, and so is naming one of the replacements the bot offered. Answer ate_recipe if the message says the user has eaten that recipe or part of it, with or without other food, such as "ate one portion" or "had half of it". Answer meal if the message describes other food or drink the user has had and wants logged. Answer other for anything else.`;

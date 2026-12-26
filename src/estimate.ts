@@ -11,7 +11,7 @@ import {
   type Recipe,
   AFTER_RECIPE_SYSTEM_PROMPT,
   AfterRecipeSchema,
-  type AfterRecipe,
+  type AfterRecipeKind,
 } from "./recipe";
 import { SUGGEST_SYSTEM_PROMPT, SuggestionsSchema, type Suggestions } from "./suggest";
 
@@ -155,8 +155,6 @@ export interface Estimator {
     /** Photos of one meal, or none. */
     images?: { base64: string; mediaType: string }[];
     text?: string;
-    /** What one portion of a recipe that `text` speaks of comes to. */
-    recipe?: string;
   }): Promise<MealAnswer>;
   revise(previous: MealEstimate, correction: string): Promise<MealAnswer>;
   /**
@@ -189,18 +187,10 @@ export interface Estimator {
   routeAfterRecipe(input: {
     text: string;
     title: string;
-    /** How many portions the recipe makes. */
-    portions: number;
     ingredients: string[];
     /** Swaps the bot has just offered for a removed ingredient, or none. */
     offered: string[];
-    /** How long ago the recipe was given. */
-    minutesAgo: number;
-    /** The meals that the message may correct, newest first. */
-    logged: string[];
-    /** A meal checked, but not logged, after the recipe and after those meals, if any. */
-    checked?: string;
-  }): Promise<AfterRecipe>;
+  }): Promise<AfterRecipeKind>;
   /** Apply the change the user asked for to a recipe written for `request`. */
   reviseRecipe(input: {
     request: string;
@@ -507,7 +497,7 @@ function estimatorWith(
       );
     },
 
-    async estimate({ images = [], text, recipe }) {
+    async estimate({ images = [], text }) {
       const content: Anthropic.Beta.BetaContentBlockParam[] = [];
       for (const image of images) {
         content.push({
@@ -519,10 +509,7 @@ function estimatorWith(
           },
         });
       }
-      const words = text ? `What the user wrote about this meal: ${text}` : "Estimate this meal.";
-      const wrote = recipe
-        ? `${words}\n\nThis meal includes a recipe of theirs. One portion of it is: ${recipe}. Use these figures for it, scaled to what they ate, as one item.`
-        : words;
+      const wrote = text ? `What the user wrote about this meal: ${text}` : "Estimate this meal.";
       content.push({ type: "text", text: images.length > 1 ? `${ALBUM_NOTE}\n\n${wrote}` : wrote });
       return dropUnsaidDay(
         dropEmptyRemember(await mealRequest(MealAnswerSchema, content, Boolean(text))),
@@ -635,32 +622,27 @@ Amounts the user fixed in the original request stay fixed unless the change says
       return dropEmptyRemember(answer);
     },
 
-    async routeAfterRecipe({ text, title, portions, ingredients, offered, minutesAgo, logged, checked }) {
+    async routeAfterRecipe({ text, title, ingredients, offered }) {
       const offer =
         offered.length > 0
           ? `\nThe bot then offered these in place of an ingredient the user removed: ${offered.join(", ")}.`
           : "";
-      const later = [
-        ...(logged.length > 0
-          ? ["Meals logged today after the recipe:", ...logged.map((meal, i) => `${i + 1}. ${meal}`)]
-          : []),
-        ...(checked ? [`Checked after that, but not logged: ${checked}`] : []),
-      ];
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         {
           type: "text",
-          text: `The recipe, given ${minutesAgo} minutes ago: ${title}, which makes ${portions} ${portions === 1 ? "portion" : "portions"}. Its ingredients: ${ingredients.join(", ")}.${offer}${later.map((line) => `\n${line}`).join("")}
+          text: `The recipe just given: ${title}. Its ingredients: ${ingredients.join(", ")}.${offer}
 
 The user's message: ${text}`,
         },
       ];
-      return request(
+      const { kind } = await request(
         AfterRecipeSchema,
         content,
         AFTER_RECIPE_SYSTEM_PROMPT,
         ROUTE_TIMEOUT_MS,
         "low",
       );
+      return kind;
     },
 
     async suggest({ restaurant, budget }) {
