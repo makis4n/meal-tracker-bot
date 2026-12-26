@@ -173,6 +173,20 @@ describe("a message that starts with its day", () => {
     expect(await dates()).toEqual(["2026-12-01"]);
   });
 
+  it.each([
+    ["the first photo", "1 dec: dinner", undefined, undefined],
+    ["a later photo", undefined, "1 dec: dinner", undefined],
+    ["the first photo, whatever the model says later", "1 dec: dinner", undefined, 3],
+  ])("works in the caption of %s of an album", async (_label, first, second, daysAgo) => {
+    const bot = createBot();
+    bot.estimator.willReturn(pizza(), pizza(daysAgo));
+
+    await bot.send({ photo, media_group_id: "g", caption: first });
+    await bot.send({ photo, media_group_id: "g", caption: second });
+
+    expect(await dates()).toEqual(["2026-12-01"]);
+  });
+
   it("moves the meal when the day in it is edited", async () => {
     const bot = createBot();
     bot.estimator.willReturn(pizza(), pizza());
@@ -287,6 +301,11 @@ describe("/day", () => {
       await bot.send({ text });
       expect(bot.telegram.lastText).toMatch(/^Usage: \/undo/);
     }
+    expect(await meals()).toHaveLength(2);
+
+    // Today is a Monday, and its meal is not last Monday's.
+    await bot.send({ text: "/undo last monday 1" });
+    expect(bot.telegram.lastText).toBe("No meal number 1 on Mon 14 Dec. Send /day 14 dec for the list.");
     expect(await meals()).toHaveLength(2);
 
     await bot.send({ text: "/undo saturday 1" });

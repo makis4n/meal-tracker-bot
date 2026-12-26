@@ -26,6 +26,12 @@ function monthNumber(word: string): number | null {
   return MONTHS.indexOf(short) + 1 || null;
 }
 
+/** The number of a weekday, from 0 for Sunday, or -1. */
+const weekdayNumber = (word: string) =>
+  WEEKDAY_NAMES.findIndex((names) => names.some((name) => isShortFor(word, name)));
+
+const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
+
 /** A date as YYYY-MM-DD, or null if there is no such day, as for 31 February. */
 function realDate(year: number, month: number, day: number): string | null {
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -53,7 +59,8 @@ function pastDate(today: string, month: number, day: number, year?: number): str
  *   "1 jan 2026" or "2026-01-01".
  * @param today The calendar date, YYYY-MM-DD, that the words count from.
  * @returns The date as YYYY-MM-DD, or null if the text is not the name of such a day. A day
- *   without a year, and a weekday, is the latest one, today included.
+ *   without a year, and a weekday, is the latest one, today included. "Last monday" is never
+ *   today.
  */
 export function parseDay(text: string, today: string): string | null {
   const phrase = text.trim().toLowerCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
@@ -63,27 +70,37 @@ export function parseDay(text: string, today: string): string | null {
   const ago = /^(\d{1,3}) (?:days? ago|dag(?:ar)? sed?an?)$/.exec(phrase);
   if (ago) return addDays(today, -Number(ago[1]));
 
+  // "Sat 19 dec", as the bot writes days. A weekday that does not fit is a mistake to ask about.
+  const both = /^(\p{L}+) (?=\d)(.+)$/u.exec(phrase);
+  const named = both ? weekdayNumber(both[1]!) : -1;
+  if (both && named !== -1) {
+    const date = parseDay(both[2]!, today);
+    return date !== null && weekdayOf(date) === named ? date : null;
+  }
+
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(phrase);
   if (iso) return pastDate(today, Number(iso[2]), Number(iso[3]), Number(iso[1]));
   const slashed = /^(\d{1,2})\/(\d{1,2})$/.exec(phrase);
   if (slashed) return pastDate(today, Number(slashed[2]), Number(slashed[1]));
 
-  const named =
+  const dated =
     /^(?:on |the |den )*(\d{1,2})(?:st|nd|rd|th|:e)? (?:of )?(\p{L}+)(?: (\d{4}))?$/u.exec(phrase) ??
     /^(?:on )?(\p{L}+) (\d{1,2})(?:st|nd|rd|th)?(?: (\d{4}))?$/u.exec(phrase);
-  if (named) {
-    const [, first = "", second = "", year] = named;
+  if (dated) {
+    const [, first = "", second = "", year] = dated;
     const [day, word] = /^\d/.test(first) ? [first, second] : [second, first];
     const month = monthNumber(word);
     if (month === null) return null;
     return pastDate(today, month, Number(day), year === undefined ? undefined : Number(year));
   }
 
-  const word = phrase.replace(/^(?:on|last|i|på) /, "").replace(/s$/, "");
-  const weekday = WEEKDAY_NAMES.findIndex((names) => names.some((name) => isShortFor(word, name)));
+  // "I måndags" is last Monday, and the "s" belongs to that. "Fridays" is a restaurant.
+  const last = /^(?:last|i) (.+)$/.exec(phrase);
+  const word = last ? last[1]!.replace(/(?<=dag)s$/, "") : phrase.replace(/^(?:on|på) /, "");
+  const weekday = weekdayNumber(word);
   if (weekday === -1) return null;
-  const back = (new Date(`${today}T00:00:00Z`).getUTCDay() - weekday + 7) % 7;
-  return addDays(today, -back);
+  const back = (weekdayOf(today) - weekday + 7) % 7;
+  return addDays(today, -(back === 0 && last ? 7 : back));
 }
 
 /**

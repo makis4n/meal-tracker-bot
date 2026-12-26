@@ -709,8 +709,11 @@ async function addPhotoToMeal(
   }
   const { remember: _remember, days_ago, ...estimate } = answer;
   const values = mealValues(estimate);
-  // The caption that names the day may come with a later photo.
-  const date = days_ago ? eatenOn(days_ago, message, deps) : meal.local_date;
+  // The caption that names the day may have come with any of the photos.
+  const named = splitDay(text ?? "", localDate(message.date, deps.config.timeZone));
+  let date = meal.local_date;
+  if (named) date = countedDay(named.date, message, deps);
+  else if (days_ago) date = eatenOn(days_ago, message, deps);
   await store.updateMeal(deps.db, meal.id, values);
   await store.moveMeal(deps.db, meal.id, date);
   await replyWithEstimate(meal.id, estimate, values, date, message, deps, "photo");
@@ -2057,18 +2060,20 @@ function eatenOn(daysAgo: number | undefined, message: TelegramMessage, deps: De
   const calendarDay = localDate(message.date, timeZone);
   // "1 jan: mcspicy" is read here and not by the model.
   const named = namedDay(message, deps);
-  // "Yesterday", said half an hour after midnight, is counted from the calendar. "Today" is the
-  // day that is still running.
-  const date = named ?? addDays(calendarDay, -(daysAgo ?? 0));
-  return date === calendarDay ? mealDate(message.date, timeZone) : date;
+  // "Yesterday", said half an hour after midnight, is counted from the calendar.
+  return countedDay(named ?? addDays(calendarDay, -(daysAgo ?? 0)), message, deps);
+}
+
+/** The day that a named one is counted as: until 04:00 the current date is still the day before. */
+function countedDay(date: string, message: TelegramMessage, deps: Deps): string {
+  const { timeZone } = deps.config;
+  return date === localDate(message.date, timeZone) ? mealDate(message.date, timeZone) : date;
 }
 
 /** The day typed after a command, counted like the day of a meal, or null if it is not one. */
 function typedDay(text: string, message: TelegramMessage, deps: Deps): string | null {
-  const { timeZone } = deps.config;
-  const calendarDay = localDate(message.date, timeZone);
-  const date = parseDay(text, calendarDay);
-  return date === calendarDay ? mealDate(message.date, timeZone) : date;
+  const date = parseDay(text, localDate(message.date, deps.config.timeZone));
+  return date && countedDay(date, message, deps);
 }
 
 /** The day that a message starts with, as in "1 jan: mcspicy", or null. */
