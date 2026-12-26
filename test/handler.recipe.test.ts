@@ -24,7 +24,7 @@ const NOT_A_RECIPE =
   "I couldn't make a recipe from that. Name a dish, plus any ingredients you have.";
 const NOT_TIED = "That isn't a logged meal or a recipe.";
 const NO_TARGETS = "No targets set, so portions aren't sized to them. /goal 1950 150 sets them.";
-const HINT = "Reply with a change. To log a portion: /save dinner, then send dinner.";
+const HINT = "Reply with a change. To log a portion, reply /save dinner, then send dinner.";
 const MISSED_AIM = "Couldn't get within 10% of your aim with these ingredients.";
 
 /** Sums to 2,328.1 kcal and 218.73 g protein, so 582 kcal and 54.7 g in each of 4 portions. */

@@ -34,11 +34,12 @@ async function withChili() {
 }
 
 describe("eating a recipe", () => {
-  const HINT = "To log a portion, save it first: /save dinner. Then send dinner whenever you have one.";
+  const HINT =
+    "Nothing is logged yet. To log a portion, reply to this with /save dinner, then send dinner. Send any other food on its own.";
 
   it("is logged by saving it and sending its name, with the recipe's own numbers", async () => {
     const { bot } = await withChili();
-    expect(bot.telegram.lastText).toContain("To log a portion: /save dinner, then send dinner.");
+    expect(bot.telegram.lastText).toContain("To log a portion, reply /save dinner, then send dinner.");
 
     await bot.send({ text: "/save dinner" });
     await bot.send({ text: "dinner", date: NOON + 24 * HOUR });
@@ -71,6 +72,36 @@ describe("eating a recipe", () => {
 
     expect(bot.telegram.lastText).toBe(HINT);
     expect(await meals()).toEqual([]);
+  });
+
+  it.each([
+    ["the recipe", async (_bot: Bot, recipeId: number) => recipeId],
+    [
+      "the answer to log it",
+      async (bot: Bot, recipeId: number) => {
+        await bot.send({ text: "log it", reply_to_message: bot.replyTo(recipeId), date: NOON + 2 * HOUR });
+        return lastId(bot);
+      },
+    ],
+    [
+      "the answer to a change that was none",
+      async (bot: Bot, recipeId: number) => {
+        bot.estimator.willRevise({ ...chili, is_recipe: false });
+        await bot.send({ text: "ate one portion", reply_to_message: bot.replyTo(recipeId), date: NOON + 2 * HOUR });
+        expect(bot.telegram.lastText).toContain("To log a portion, reply /save dinner");
+        return lastId(bot);
+      },
+    ],
+  ])("saves the recipe and not a snack logged since, in a reply to %s", async (_label, target) => {
+    const { bot, recipeId } = await withChili();
+    bot.estimator.willReturn(estimateOf("Banana", 105, 1));
+    await bot.send({ photo: photo("banana"), date: NOON + 1800 });
+    const messageId = await target(bot, recipeId);
+
+    await bot.send({ text: "/save dinner", reply_to_message: bot.replyTo(messageId), date: NOON + 3 * HOUR });
+    await bot.send({ text: "dinner", date: NOON + 3 * HOUR + 60 });
+
+    expect((await meals()).map((m) => m.calories)).toEqual([105, 725]);
   });
 
   it("leaves log it to a check made after the recipe", async () => {

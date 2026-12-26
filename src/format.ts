@@ -329,7 +329,7 @@ export function formatRecipeReply(input: {
             : "No targets set, so portions aren't sized to them. /goal 1950 150 sets them.",
         ]),
     ...(input.missedAim ? [MISSED_AIM] : []),
-    "Reply with a change. To log a portion: /save dinner, then send dinner.",
+    "Reply with a change. To log a portion, reply /save dinner, then send dinner.",
   ].join("\n");
 }
 
@@ -380,12 +380,7 @@ export function formatDaySummary(
     ...(lines.length > 0 ? lines : [`Nothing logged ${day.toLowerCase()}.`]),
     "",
     formatTotalsLine(day, totals, targets),
-    ...(day === "Yesterday"
-      ? [
-          ...(lines.length > 0 ? ["/undo yesterday 1 removes number 1."] : []),
-          'Forgot something? Send it with the day: "yesterday: pizza".',
-        ]
-      : []),
+    ...(day === "Yesterday" && lines.length > 0 ? ["/undo yesterday 1 removes number 1."] : []),
   ].join("\n");
 }
 

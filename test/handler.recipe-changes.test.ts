@@ -19,12 +19,12 @@ import {
 
 const CHANGE_FAILED = "Couldn't change that recipe. Try again, or word it differently.";
 const CHANGE_NOT_APPLIED =
-  "I couldn't apply that. Say what to change, for example: make it 6 portions.";
+  "I couldn't apply that. Say what to change, for example: make it 6 portions. To log a portion, reply /save dinner, then send dinner.";
 const TOO_OLD = "That recipe is too old to change. Use /recipe to make a new one.";
 const NOT_TIED_REPLY =
   "That isn't a logged meal. To log something new, send it without replying.";
 const MISSED_AIM = "Couldn't get within 10% of your aim with these ingredients.";
-const HINT = "Reply with a change. To log a portion: /save dinner, then send dinner.";
+const HINT = "Reply with a change. To log a portion, reply /save dinner, then send dinner.";
 
 /** `/goal 3000 150` with three main meals, so 10% is exactly 100 kcal and 5 g. */
 const AIM = { calories: 1000, protein_g: 50 };

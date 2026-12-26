@@ -158,6 +158,15 @@ describe("/yesterday", () => {
     );
   });
 
+  it("gives no tip after midnight, when yesterday in a message is another day", async () => {
+    const bot = createBot();
+
+    await bot.send({ text: "/yesterday", date: at("2026-12-22T00:30:00Z") });
+
+    expect(bot.telegram.lastText).toContain("Nothing logged yesterday.");
+    expect(bot.telegram.lastText).not.toContain("Forgot something?");
+  });
+
   it("has its meals removed by /undo yesterday and a number", async () => {
     const bot = await withTwoDays();
 

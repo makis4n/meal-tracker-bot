@@ -105,7 +105,8 @@ const PHOTO_NOT_ADDED =
 // Cooking takes a while, so "log it" reaches back further than a correction.
 const LOG_RECIPE_WINDOW_SECONDS = 12 * 60 * 60;
 const SAVE_TO_LOG =
-  "To log a portion, save it first: /save dinner. Then send dinner whenever you have one.";
+  "Nothing is logged yet. To log a portion, reply to this with /save dinner, then send dinner. Send any other food on its own.";
+const FORGOT_ONE = 'Forgot something? Send it with the day: "yesterday: pizza".';
 
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 const NOT_A_MEAL = "I couldn't find a meal in that. Send a photo or describe what you ate.";
@@ -162,7 +163,7 @@ const NOT_A_RECIPE =
   "I couldn't make a recipe from that. Name a dish, plus any ingredients you have.";
 const CHANGE_FAILED = "Couldn't change that recipe. Try again, or word it differently.";
 const CHANGE_NOT_APPLIED =
-  "I couldn't apply that. Say what to change, for example: make it 6 portions.";
+  "I couldn't apply that. Say what to change, for example: make it 6 portions. To log a portion, reply /save dinner, then send dinner.";
 const TOO_OLD_TO_CHANGE = "That recipe is too old to change. Use /recipe to make a new one.";
 // Texts that ask to see a recipe again, which needs no model call.
 const FULL_RECIPE_REQUESTS = [
@@ -302,7 +303,7 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
       }
       const recipe = await store.getLatestRecipe(deps.db, chatId);
       if (recipe && isLogRequest(message.text) && (await isLastThing(recipe, message, deps))) {
-        await reply(message, SAVE_TO_LOG, deps);
+        await sayHowToLog(recipe, message, deps);
         return;
       }
       // "log it" is an instruction, never food: it must not reach the model as a possible
@@ -356,7 +357,7 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
         message.reply_to_message.message_id,
       );
       if (!recipe) await replyWithoutTarget(message.reply_to_message.message_id, message, deps);
-      else if (isLogRequest(message.text)) await reply(message, SAVE_TO_LOG, deps);
+      else if (isLogRequest(message.text)) await sayHowToLog(recipe, message, deps);
       else if (asksForFullRecipe(message.text)) await resendRecipe(recipe, message, deps);
       else await changeRecipe(recipe, message.text, message, deps);
     }
@@ -717,6 +718,16 @@ async function replyAbout(
   await store.linkMessage(deps.db, message.chat.id, sent.message_id, meal.id);
 }
 
+/** Say how to log a recipe. A /save in reply to that is about this recipe, whatever came since. */
+async function sayHowToLog(
+  recipe: store.RecipeRow,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  const sent = await reply(message, SAVE_TO_LOG, deps);
+  await store.linkRecipeMessage(deps.db, message.chat.id, sent.message_id, recipe.id);
+}
+
 /** Whether a recipe is the last thing the owner had from the bot, within the past hours. */
 async function isLastThing(
   recipe: store.RecipeRow,
@@ -770,14 +781,15 @@ async function handleCommand(
     }
     case "yesterday": {
       const date = addDays(today, -1);
-      await send(
-        formatDaySummary(
-          await store.mealsForDate(db, chatId, date),
-          await store.totalsForDate(db, chatId, date),
-          await store.getTargets(db, chatId),
-          "Yesterday",
-        ),
+      const text = formatDaySummary(
+        await store.mealsForDate(db, chatId, date),
+        await store.totalsForDate(db, chatId, date),
+        await store.getTargets(db, chatId),
+        "Yesterday",
       );
+      // Until four in the morning, "yesterday" in a message is the day that is still running.
+      const meansThisDay = today === localDate(message.date, config.timeZone);
+      await send(meansThisDay ? `${text}\n${FORGOT_ONE}` : text);
       return;
     }
     case "today":
@@ -1774,7 +1786,7 @@ async function routeAfterRecipe(
   }
   if (kind === "recipe_change") await changeRecipe(row, text, message, deps, startedAt);
   // Estimating it from the words alone would give other numbers than the recipe's own.
-  else if (kind === "ate_recipe") await reply(message, SAVE_TO_LOG, deps);
+  else if (kind === "ate_recipe") await sayHowToLog(row, message, deps);
   else if (kind === "meal") await logText(text, message, deps, true);
   else await reply(message, NOT_A_MEAL_AFTER_RECIPE, deps);
 }

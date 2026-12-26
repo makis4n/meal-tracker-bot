@@ -610,7 +610,7 @@ If the change names something the user was offered earlier (the request above li
 
 Set full to true only when the cook needs the whole recipe again: the number of portions changed, several ingredients changed, or the method changed beyond dropping a mention of the removed ingredient. A single ingredient removed or swapped is not full.
 
-Amounts the user fixed in the original request stay fixed unless the change says otherwise. Set recipe.user_set_portions to true if the change, or the original request, fixes the number of portions or the size of a portion. If the message is not a change that can be applied to this recipe, set recipe.is_recipe to false.`,
+Amounts the user fixed in the original request stay fixed unless the change says otherwise. Set recipe.user_set_portions to true if the change, or the original request, fixes the number of portions or the size of a portion. If the message is not a change that can be applied to this recipe, set recipe.is_recipe to false. Saying that they ate it, such as "ate one portion", is not a change.`,
         },
       ];
       const answer = await request(

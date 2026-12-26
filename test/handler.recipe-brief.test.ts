@@ -5,7 +5,7 @@ import type { Recipe, RecipeChange } from "../src/recipe";
 import { createBot, type FakeEstimator, NOON, OWNER, rows, savedMeals } from "./helpers";
 
 const CHANGE_NOT_APPLIED =
-  "I couldn't apply that. Say what to change, for example: make it 6 portions.";
+  "I couldn't apply that. Say what to change, for example: make it 6 portions. To log a portion, reply /save dinner, then send dinner.";
 const TOO_OLD = "That recipe is too old to change. Use /recipe to make a new one.";
 const MISSED_AIM = "Couldn't get within 10% of your aim with these ingredients.";
 const OFF_AIM = "This puts a portion more than 10% off your aim.";
@@ -91,7 +91,7 @@ const FULL_UPDATED = [
   "Method",
   "1. Cook it.",
   "",
-  "Reply with a change. To log a portion: /save dinner, then send dinner.",
+  "Reply with a change. To log a portion, reply /save dinner, then send dinner.",
 ].join("\n");
 
 describe("short answer to a change", () => {
