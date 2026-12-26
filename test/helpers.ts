@@ -3,7 +3,7 @@ import type { Body } from "../src/body";
 import type { MealRow, SavedMealRow } from "../src/db";
 import type { Estimator, MealEstimate, Memory } from "../src/estimate";
 import { handleUpdate, type Deps } from "../src/handler";
-import type { Recipe } from "../src/recipe";
+import type { AfterRecipe, Recipe } from "../src/recipe";
 import type { Suggestions } from "../src/suggest";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "../src/telegram";
 
@@ -172,16 +172,20 @@ export class FakeEstimator implements Estimator {
 
   /** Script the answers to adjustments. Unscripted ones return the recipe unchanged. */
   routings: Parameters<Estimator["routeAfterRecipe"]>[0][] = [];
-  private routes: (Awaited<ReturnType<Estimator["routeAfterRecipe"]>> | Error)[] = [];
+  private routes: (AfterRecipe | Error)[] = [];
 
   /** Script what a plain message after a recipe is taken to be. Unscripted, it is a meal. */
-  willRoute(...results: (Awaited<ReturnType<Estimator["routeAfterRecipe"]>> | Error)[]) {
-    this.routes.push(...results);
+  willRoute(...results: (AfterRecipe | AfterRecipe["kind"] | Error)[]) {
+    this.routes.push(
+      ...results.map((result) =>
+        typeof result === "string" ? { kind: result, portions: 0 } : result,
+      ),
+    );
   }
 
   async routeAfterRecipe(input: Parameters<Estimator["routeAfterRecipe"]>[0]) {
     this.routings.push(input);
-    const result = this.routes.shift() ?? "meal";
+    const result = this.routes.shift() ?? { kind: "meal" as const, portions: 0 };
     if (result instanceof Error) throw result;
     return result;
   }
@@ -286,6 +290,8 @@ export function createBot(now?: () => number) {
       defaultSummaryMinutes: 21 * 60,
     },
     now,
+    // Gives way to the other photos of an album without the real wait.
+    sleep: () => new Promise((resolve) => setTimeout(resolve, 20)),
   };
   let nextId = 1;
 

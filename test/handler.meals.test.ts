@@ -51,7 +51,7 @@ describe("photo messages", () => {
 
     expect(telegram.downloads).toEqual(["large"]);
     expect(estimator.estimates).toEqual([
-      { image: { base64: "AQID", mediaType: "image/png" }, text: "lunch" },
+      { images: [{ base64: "AQID", mediaType: "image/png" }], text: "lunch" },
     ]);
   });
 
@@ -243,7 +243,7 @@ describe("corrections", () => {
 });
 
 describe("text sent shortly after a meal, not as a reply", () => {
-  const UPDATED = "Updated your earlier meal.";
+  const UPDATED = "Updated your earlier meal. /undo brings the old one back.";
 
   /** A photo meal at noon; the follow-up text arrives `minutesLater`. */
   async function afterPhotoMeal(minutesLater: number) {

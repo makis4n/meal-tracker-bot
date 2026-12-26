@@ -116,11 +116,39 @@ export function formatEstimateReply(input: {
   updated?: boolean;
 }): string {
   return [
-    ...(input.updated ? ["Updated your earlier meal."] : []),
+    ...(input.updated ? ["Updated your earlier meal. /undo brings the old one back."] : []),
     ...mealLines(input.meal),
     "",
     formatTotalsLine(input.dayLabel, input.totals, input.targets),
     "Reply to correct it.",
+  ].join("\n");
+}
+
+/**
+ * Reply for /undo when it undid a correction.
+ *
+ * @param input.meal The meal as it is again.
+ * @param input.dayLabel "Today" or the meal's date label.
+ * @param input.totals Totals for the meal's date.
+ * @param input.targets Daily targets, or null.
+ * @param input.next What another /undo would undo: an earlier correction of this meal, the
+ *   meal itself, or null for something else.
+ * @returns The message text.
+ */
+export function formatCorrectionUndone(input: {
+  meal: NamedMeal;
+  dayLabel: string;
+  totals: Macros;
+  targets: Targets | null;
+  next: "correction" | "meal" | null;
+}): string {
+  const { meal, next } = input;
+  return [
+    `Correction undone. Back to: ${meal.description} (${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein).`,
+    "",
+    formatTotalsLine(input.dayLabel, input.totals, input.targets),
+    ...(next === "correction" ? ["/undo again undoes the correction before it."] : []),
+    ...(next === "meal" ? ["/undo again removes the meal."] : []),
   ].join("\n");
 }
 
@@ -409,9 +437,10 @@ export function formatDailyReply(name: string, daily: boolean, result: MealAim):
 }
 
 /**
- * Per-day overview with the average over days that have meals.
+ * Per-day overview with the average over earlier days that have meals.
  *
- * @param days Days oldest first; `totals` is null for a day without meals.
+ * @param days Days oldest first, ending with today; `totals` is null for a day without meals.
+ *   Today is left out of the average, since what is still to be eaten would pull it down.
  * @returns The message text.
  */
 export function formatWeek(days: { date: string; totals: Macros | null }[]): string {
@@ -419,13 +448,13 @@ export function formatWeek(days: { date: string; totals: Macros | null }[]): str
     const value = totals ? `${kcal(totals.calories)} kcal, ${grams(totals.protein_g)} g` : "–";
     return `${formatDateLabel(date)}: ${value}`;
   });
-  const logged = days.flatMap((day) => (day.totals ? [day.totals] : []));
+  const logged = days.slice(0, -1).flatMap((day) => (day.totals ? [day.totals] : []));
   if (logged.length > 0) {
     const average = (pick: (totals: Macros) => number) =>
       logged.reduce((sum, totals) => sum + pick(totals), 0) / logged.length;
     lines.push(
       "",
-      `Average over ${logged.length} ${logged.length === 1 ? "day" : "days"}: ${kcal(average((t) => t.calories))} kcal, ${grams(average((t) => t.protein_g))} g`,
+      `Average over ${logged.length} ${logged.length === 1 ? "day" : "days"}, not counting today: ${kcal(average((t) => t.calories))} kcal, ${grams(average((t) => t.protein_g))} g`,
     );
   }
   return lines.join("\n");
@@ -536,7 +565,7 @@ export function helpText(): string {
     "Adding weights makes it more accurate.",
     "Name a restaurant or brand and I'll look it up.",
     "Wrong? Send the correction as your next message.",
-    "/undo - remove the last meal",
+    "/undo - undo the last correction or meal",
     "/undo 2 - remove meal 2 in /today",
     "",
     "<b>Before you eat</b>",
@@ -551,12 +580,12 @@ export function helpText(): string {
     "",
     "<b>Saved meals</b>",
     "/save breakfast - save the last meal",
-    "/meals - list them; send a number to log one",
+    "/meals - list them. 1 logs one, 2 x 1 logs two",
     "/forget breakfast - delete one",
     "",
     "<b>Recipes</b>",
     "/recipe japanese curry - sized to your targets",
-    "Reply to a recipe to change it.",
+    "Reply to change it, or say how much you ate.",
     "",
     "<b>Settings</b>",
     "/goal 1950 150 - set daily kcal and protein",

@@ -274,7 +274,7 @@ describe("/check as a photo caption", () => {
     });
 
     expect(telegram.downloads).toEqual(["large"]);
-    expect(estimator.estimates).toEqual([{ image }]);
+    expect(estimator.estimates).toEqual([{ images: [image] }]);
     expect(telegram.sent).toMatchObject([{ replyTo: 1 }]);
     expect(telegram.lastText).toContain(
       "\nNot logged. Today with it: 650 kcal · 45 g protein",
@@ -291,7 +291,7 @@ describe("/check as a photo caption", () => {
 
     await send({ caption, photo });
 
-    expect(estimator.estimates).toEqual([{ image, text }]);
+    expect(estimator.estimates).toEqual([{ images: [image], text }]);
   });
 
   const file = (mime_type: string, file_size?: number): TelegramMessage["document"] => ({
@@ -307,7 +307,7 @@ describe("/check as a photo caption", () => {
     await send({ caption: "/check", document: file("image/jpeg", 5 * 1024 * 1024) });
 
     expect(telegram.downloads).toEqual(["d1"]);
-    expect(estimator.estimates).toEqual([{ image }]);
+    expect(estimator.estimates).toEqual([{ images: [image] }]);
     expect(telegram.lastText).toContain("Not logged.");
     expect(await rowCounts()).toMatchObject(NOTHING_KEPT);
   });

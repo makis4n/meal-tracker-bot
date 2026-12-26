@@ -398,6 +398,7 @@ describe("messages around a recipe", () => {
       {
         text: "no egg",
         title: friedRice.title,
+        portions: 4,
         ingredients: friedRice.ingredients.map((item) => item.name),
         offered: [],
       },

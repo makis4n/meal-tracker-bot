@@ -139,7 +139,7 @@ describe("routing a message sent after a recipe", () => {
             type: "message",
             role: "assistant",
             model: "test-model",
-            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change" }) }],
+            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change", portions: 0 }) }],
             stop_reason: "end_turn",
             usage: { input_tokens: 1, output_tokens: 1 },
           })
@@ -147,14 +147,15 @@ describe("routing a message sent after a recipe", () => {
     );
     const estimator = createEstimator({ apiKey: "test", model: "test-model", effort: "high", webSearch: false, timeZone: "Europe/Stockholm" });
 
-    const kind = await estimator.routeAfterRecipe({
+    const answer = await estimator.routeAfterRecipe({
       text: "no egg",
       title: "Kimchi fried rice",
+      portions: 4,
       ingredients: ["Rice", "Eggs"],
       offered: [],
     });
 
-    expect(kind).toBe("recipe_change");
+    expect(answer).toEqual({ kind: "recipe_change", portions: 0 });
     expect(calls[0]?.body).toMatchObject({
       system: AFTER_RECIPE_SYSTEM_PROMPT,
       output_config: { effort: "low" },
@@ -164,7 +165,7 @@ describe("routing a message sent after a recipe", () => {
           content: [
             {
               type: "text",
-              text: "The recipe just given: Kimchi fried rice. Its ingredients: Rice, Eggs.\n\nThe user's message: no egg",
+              text: "The recipe just given: Kimchi fried rice, which makes 4 portions. Its ingredients: Rice, Eggs.\n\nThe user's message: no egg",
             },
           ],
         },
@@ -182,7 +183,7 @@ describe("routing a message sent after a short answer", () => {
             type: "message",
             role: "assistant",
             model: "test-model",
-            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change" }) }],
+            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change", portions: 0 }) }],
             stop_reason: "end_turn",
             usage: { input_tokens: 1, output_tokens: 1 },
           })
@@ -193,13 +194,14 @@ describe("routing a message sent after a short answer", () => {
     await estimator.routeAfterRecipe({
       text: "courgette",
       title: "Curry",
+      portions: 1,
       ingredients: ["Chicken"],
       offered: ["courgette (160 g)", "baby corn (150 g)"],
     });
 
     const { messages } = calls[0]?.body as { messages: { content: { text: string }[] }[] };
     expect(messages[0]!.content[0]!.text).toBe(
-      "The recipe just given: Curry. Its ingredients: Chicken.\nThe bot then offered these in place of an ingredient the user removed: courgette (160 g), baby corn (150 g).\n\nThe user's message: courgette",
+      "The recipe just given: Curry, which makes 1 portion. Its ingredients: Chicken.\nThe bot then offered these in place of an ingredient the user removed: courgette (160 g), baby corn (150 g).\n\nThe user's message: courgette",
     );
   });
 });

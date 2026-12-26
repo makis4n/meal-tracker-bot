@@ -5,6 +5,7 @@ import {
   markSummaryHandled,
   mealsForDate,
   pruneAsides,
+  pruneAlbums,
   pruneJoinAttempts,
   pruneProcessedUpdates,
   totalsForDate,
@@ -147,6 +148,7 @@ export default {
       await pruneProcessedUpdates(env.DB, olderThan);
       await pruneAsides(env.DB, olderThan);
       await pruneJoinAttempts(env.DB, olderThan);
+      await pruneAlbums(env.DB, olderThan);
     }
     await sendDailySummaries(env, now);
   },

@@ -211,11 +211,13 @@ export function portionRecipe(recipe: Recipe): {
 
 /** What a message sent right after a recipe, without replying to it, is about. */
 export const AfterRecipeSchema = z.object({
-  kind: z.enum(["recipe_change", "meal", "other"]),
+  kind: z.enum(["recipe_change", "ate_recipe", "meal", "other"]),
+  // How much of the recipe was eaten, in its portions. Only for ate_recipe.
+  portions: z.number(),
 });
 
-export type AfterRecipeKind = z.infer<typeof AfterRecipeSchema>["kind"];
+export type AfterRecipe = z.infer<typeof AfterRecipeSchema>;
 
 export const AFTER_RECIPE_SYSTEM_PROMPT = `You route one message in a chat with a meal-tracking bot. The bot has just given the user a recipe, and the user has sent a message without saying what it refers to.
 
-Answer recipe_change if the message asks to alter that recipe: removing, adding or swapping an ingredient, changing an amount, the number of portions, the cooking method or equipment. Short instructions such as "no egg", "less oil" or "make it 6 portions" are recipe changes, and so is naming one of the replacements the bot offered. Answer meal if the message describes food or drink the user has had and wants logged. Answer other for anything else.`;
+Answer recipe_change if the message asks to alter that recipe: removing, adding or swapping an ingredient, changing an amount, the number of portions, the cooking method or equipment. Short instructions such as "no egg", "less oil" or "make it 6 portions" are recipe changes, and so is naming one of the replacements the bot offered. Answer ate_recipe if the message says the user has eaten that recipe or part of it, such as "ate one portion", "had the chili" or "half a portion of that", and set portions to how many of its portions they ate: 1 when they do not say, 0.5 for half a portion, and all of them for the whole batch. If they ate it together with other food, answer meal. Answer meal if the message describes other food or drink the user has had and wants logged. Answer other for anything else. Set portions to 0 unless the answer is ate_recipe.`;

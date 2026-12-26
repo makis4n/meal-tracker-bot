@@ -17,9 +17,13 @@ export interface MealRow extends CarbsAndFat {
   user_text: string | null;
   /** The web page the figures came from, or null. */
   source_url: string | null;
+  /** What the meal was before each correction, as `MealVersion`s, oldest first, or null. */
+  versions_json: string | null;
+  /** Unix seconds of the last correction, or null. */
+  corrected_at: number | null;
 }
 
-export type NewMeal = Omit<MealRow, "id">;
+export type NewMeal = Omit<MealRow, "id" | "versions_json" | "corrected_at">;
 
 /** Someone besides the owner who may use the bot. */
 export interface MemberRow {
@@ -41,6 +45,9 @@ export type MealUpdate = Pick<
   | "items_json"
   | "source_url"
 >;
+
+/** A meal before a correction, and when it had itself been corrected before that. */
+type MealVersion = MealUpdate & { corrected_at: number | null };
 
 /** What a saved meal keeps of a meal: everything but where its figures came from. */
 export type SavedValues = Omit<MealUpdate, "source_url">;
@@ -255,6 +262,235 @@ export async function updateMeal(db: D1Database, id: number, meal: MealUpdate): 
       id,
     )
     .run();
+}
+
+const MAX_VERSIONS = 10;
+
+/** The columns a correction replaces, as they are now. */
+function currentVersion(meal: MealRow): MealVersion {
+  const { description, calories, protein_g, carbs_g, fat_g, confidence, note, items_json } = meal;
+  const { source_url, corrected_at } = meal;
+  return {
+    description,
+    calories,
+    protein_g,
+    carbs_g,
+    fat_g,
+    confidence,
+    note,
+    items_json,
+    source_url,
+    corrected_at,
+  };
+}
+
+const readVersions = (meal: MealRow) => JSON.parse(meal.versions_json ?? "[]") as MealVersion[];
+
+/**
+ * Correct a meal, keeping what it was so that `undoCorrection` can bring it back.
+ *
+ * @param db Database.
+ * @param meal The meal as it is now.
+ * @param values New estimate values.
+ * @param at Unix seconds.
+ */
+export async function correctMeal(
+  db: D1Database,
+  meal: MealRow,
+  values: MealUpdate,
+  at: number,
+): Promise<void> {
+  const versions = [...readVersions(meal), currentVersion(meal)].slice(-MAX_VERSIONS);
+  await updateMeal(db, meal.id, values);
+  await setVersions(db, meal.id, versions, at);
+}
+
+/**
+ * Bring a meal back to what it was before its last correction.
+ *
+ * @param db Database.
+ * @param meal The meal as it is now.
+ * @returns The meal as it was, or null if it has no correction to undo.
+ */
+export async function undoCorrection(db: D1Database, meal: MealRow): Promise<MealRow | null> {
+  const versions = readVersions(meal);
+  const previous = versions.pop();
+  if (!previous) return null;
+  await updateMeal(db, meal.id, previous);
+  await setVersions(db, meal.id, versions, previous.corrected_at);
+  return getMeal(db, meal.id);
+}
+
+async function setVersions(
+  db: D1Database,
+  id: number,
+  versions: MealVersion[],
+  correctedAt: number | null,
+): Promise<void> {
+  await db
+    .prepare("UPDATE meals SET versions_json = ?, corrected_at = ? WHERE id = ?")
+    .bind(versions.length > 0 ? JSON.stringify(versions) : null, correctedAt, id)
+    .run();
+}
+
+/**
+ * Load the meal of a chat that was corrected last, among those with a correction to undo.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The meal, or null if there is none.
+ */
+export async function getLastCorrectedMeal(
+  db: D1Database,
+  chatId: number,
+): Promise<MealRow | null> {
+  return db
+    .prepare(
+      `SELECT * FROM meals WHERE chat_id = ? AND versions_json IS NOT NULL
+       ORDER BY corrected_at DESC, id DESC LIMIT 1`,
+    )
+    .bind(chatId)
+    .first<MealRow>();
+}
+
+/** One photo of an album. */
+export interface AlbumPhoto {
+  message_id: number;
+  file_id: string;
+  caption: string | null;
+}
+
+/**
+ * Add a photo to an album.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param groupId Telegram's id for the album.
+ * @param photo The photo.
+ * @param at Unix seconds.
+ */
+export async function addAlbumPhoto(
+  db: D1Database,
+  chatId: number,
+  groupId: string,
+  photo: AlbumPhoto,
+  at: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO album_photos (chat_id, group_id, message_id, file_id, caption,
+         created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(chatId, groupId, photo.message_id, photo.file_id, photo.caption, at)
+    .run();
+}
+
+/**
+ * List the photos of an album that have arrived.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param groupId Telegram's id for the album.
+ * @returns The photos in the order they were sent.
+ */
+export async function albumPhotos(
+  db: D1Database,
+  chatId: number,
+  groupId: string,
+): Promise<AlbumPhoto[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT message_id, file_id, caption FROM album_photos WHERE chat_id = ? AND group_id = ?
+       ORDER BY message_id`,
+    )
+    .bind(chatId, groupId)
+    .all<AlbumPhoto>();
+  return results;
+}
+
+/**
+ * Take on the handling of an album, which one of its messages must do for all of them.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param groupId Telegram's id for the album.
+ * @param at Unix seconds.
+ * @returns False if another message has already taken it on.
+ */
+export async function claimAlbum(
+  db: D1Database,
+  chatId: number,
+  groupId: string,
+  at: number,
+): Promise<boolean> {
+  const result = await db
+    .prepare("INSERT OR IGNORE INTO albums (chat_id, group_id, created_at) VALUES (?, ?, ?)")
+    .bind(chatId, groupId, at)
+    .run();
+  return result.meta.changes > 0;
+}
+
+/**
+ * Record which meal an album was logged as, and from how many photos.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param groupId Telegram's id for the album.
+ * @param mealId Meal id.
+ * @param photosUsed Number of photos.
+ */
+export async function setAlbumMeal(
+  db: D1Database,
+  chatId: number,
+  groupId: string,
+  mealId: number,
+  photosUsed: number,
+): Promise<void> {
+  await db
+    .prepare("UPDATE albums SET meal_id = ?, photos_used = ? WHERE chat_id = ? AND group_id = ?")
+    .bind(mealId, photosUsed, chatId, groupId)
+    .run();
+}
+
+/**
+ * Take on adding late photos to an album that is already logged.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param groupId Telegram's id for the album.
+ * @param photos Number of photos that have arrived.
+ * @returns The meal to estimate again, or null if the album is not logged yet or its meal
+ *   already accounts for that many photos.
+ */
+export async function claimLatePhotos(
+  db: D1Database,
+  chatId: number,
+  groupId: string,
+  photos: number,
+): Promise<number | null> {
+  const row = await db
+    .prepare(
+      `UPDATE albums SET photos_used = ?3
+       WHERE chat_id = ?1 AND group_id = ?2 AND meal_id IS NOT NULL AND photos_used < ?3
+       RETURNING meal_id`,
+    )
+    .bind(chatId, groupId, photos)
+    .first<{ meal_id: number }>();
+  return row?.meal_id ?? null;
+}
+
+/**
+ * Delete old albums. The meals logged from them stay.
+ *
+ * @param db Database.
+ * @param olderThanUnix Albums from before this time are removed.
+ */
+export async function pruneAlbums(db: D1Database, olderThanUnix: number): Promise<void> {
+  await db.batch([
+    db.prepare("DELETE FROM album_photos WHERE created_at < ?").bind(olderThanUnix),
+    db.prepare("DELETE FROM albums WHERE created_at < ?").bind(olderThanUnix),
+  ]);
 }
 
 /**

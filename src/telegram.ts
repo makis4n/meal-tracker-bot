@@ -16,6 +16,8 @@ export interface TelegramMessage {
   photo?: TelegramPhotoSize[];
   document?: { file_id: string; mime_type?: string; file_size?: number };
   reply_to_message?: TelegramMessage;
+  /** Shared by the messages of photos or files that were sent together. */
+  media_group_id?: string;
 }
 
 export interface TelegramUpdate {

@@ -3,6 +3,7 @@ import {
   isLogRequest,
   normaliseMealName,
   parseCommand,
+  parseMultiple,
   parseMealNumber,
   parseOptionChoice,
 } from "../src/commands";
@@ -295,10 +296,20 @@ describe("formatWeek", () => {
     expect(formatWeek([{ date: "2026-12-21", totals: null }])).toBe("Mon 21 Dec: –");
   });
 
-  it("uses the singular for a single logged day", () => {
-    const text = formatWeek([{ date: "2026-12-21", totals: { calories: 1800, protein_g: 100 } }]);
+  it("averages the logged days before today, in the singular for one", () => {
+    const text = formatWeek([
+      { date: "2026-12-19", totals: null },
+      { date: "2026-12-20", totals: { calories: 1800, protein_g: 100 } },
+      { date: "2026-12-21", totals: { calories: 300, protein_g: 10 } },
+    ]);
 
-    expect(text).toContain("Average over 1 day: 1,800 kcal, 100 g");
+    expect(text).toContain("Average over 1 day, not counting today: 1,800 kcal, 100 g");
+  });
+
+  it("gives no average when only today has meals", () => {
+    const text = formatWeek([{ date: "2026-12-21", totals: { calories: 300, protein_g: 10 } }]);
+
+    expect(text).toBe("Mon 21 Dec: 300 kcal, 10 g");
   });
 });
 
@@ -704,4 +715,30 @@ describe("formatSuggestions", () => {
       "1. Salad: 1,250 kcal, 38 g protein. Lean.",
     );
   });
+});
+
+describe("parseMultiple", () => {
+  it.each([
+    ["2 shakes", 2, ["shakes", "shake"]],
+    ["2x shake", 2, ["shake"]],
+    ["2 x Shake.", 2, ["shake"]],
+    ["shake x2", 2, ["shake"]],
+    ["shake × 3", 3, ["shake"]],
+    ["1.5 oats", 1.5, ["oats", "oat"]],
+    ["1,5 oats", 1.5, ["oats", "oat"]],
+    ["half oats", 0.5, ["oats", "oat"]],
+    ["half of my chili", 0.5, ["chili"]],
+    ["two portions of chili", 2, ["chili"]],
+    ["2 x 1", 2, ["1"]],
+    ["1 x2", 2, ["1"]],
+  ])("reads %j", (text, count, names) => {
+    expect(parseMultiple(text)).toEqual({ count, names });
+  });
+
+  it.each(["shake", "2", "2 1", "0 shakes", "21 shakes", "100 g rice", "", "x2"])(
+    "does not read %j",
+    (text) => {
+      expect(parseMultiple(text)).toBeNull();
+    },
+  );
 });

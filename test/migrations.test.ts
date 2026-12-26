@@ -156,10 +156,34 @@ describe("0015_carbs_and_fat", () => {
     const all = () => Promise.all(tables.map((table) => rows(`SELECT * FROM ${table}`)));
     const before = await all();
 
-    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+    // No further than this one, so that later columns do not show up here.
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split + 1));
 
     expect(await all()).toEqual(
       before.map(([row]) => [{ ...row, carbs_g: null, fat_g: null }]),
     );
+  });
+});
+
+describe("0016_corrections_and_albums", () => {
+  it("leaves existing meals uncorrected and changes nothing else about them", async () => {
+    const split = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0016_"));
+    expect(split).toBeGreaterThan(0);
+    await reset();
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split));
+    await env.DB.prepare(
+      `INSERT INTO meals (chat_id, local_date, logged_at, source, description, calories,
+         protein_g, carbs_g, fat_g, confidence, items_json)
+       VALUES (1, '2026-12-21', 0, 'text', 'Stew', 500, 30, 40, 20, 'medium', '[]')`,
+    ).run();
+    const [before] = await rows("SELECT * FROM meals");
+
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split + 1));
+
+    expect(await rows("SELECT * FROM meals")).toEqual([
+      { ...before, versions_json: null, corrected_at: null },
+    ]);
+    expect(await rows("SELECT * FROM albums")).toEqual([]);
+    expect(await rows("SELECT * FROM album_photos")).toEqual([]);
   });
 });

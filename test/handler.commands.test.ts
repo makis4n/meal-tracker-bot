@@ -138,7 +138,7 @@ describe("/goal", () => {
 });
 
 describe("/undo with a number from /today", () => {
-  const USAGE = "Usage: /undo removes the last meal. /undo 2 removes meal 2 in /today.";
+  const USAGE = "Usage: /undo undoes the last correction, or removes the last meal. /undo 2 removes meal 2 in /today.";
 
   /** Breakfast, lunch and dinner today, logged in that order. */
   async function threeMeals() {
@@ -270,7 +270,7 @@ describe("/undo", () => {
 });
 
 describe("/week", () => {
-  it("shows the seven days ending today and averages only the logged ones", async () => {
+  it("shows the seven days ending today and averages the logged ones before today", async () => {
     const bot = createBot();
     await log(bot, "Too old", 5000, 200, "2026-12-14T11:00:00Z");
     await log(bot, "First day", 1000, 50, "2026-12-15T11:00:00Z");
@@ -289,7 +289,7 @@ describe("/week", () => {
         "Sun 20 Dec: –",
         "Mon 21 Dec: 2,000 kcal, 101 g",
         "",
-        "Average over 2 days: 1,500 kcal, 75.5 g",
+        "Average over 1 day, not counting today: 1,000 kcal, 50 g",
       ].join("\n"),
     );
   });
@@ -806,7 +806,7 @@ describe("other commands", () => {
 
     await send({ text: command });
 
-    expect(telegram.lastText).toContain("/undo - remove the last meal");
+    expect(telegram.lastText).toContain("/undo - undo the last correction or meal");
   });
 
   it.each([

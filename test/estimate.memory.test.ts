@@ -104,7 +104,7 @@ type Call = [label: string, reply: object, run: (estimator: Estimator) => Promis
 
 const mealCalls: Call[] = [
   ["a described meal", meal, (e) => e.estimate({ text: "a burger" })],
-  ["a captioned photo", meal, (e) => e.estimate({ image, text: "a burger" })],
+  ["a captioned photo", meal, (e) => e.estimate({ images: [image], text: "a burger" })],
   ["a correction", meal, (e) => e.revise(meal, "it was a single")],
   [
     "a follow-up message",
@@ -169,7 +169,7 @@ describe("meal requests with notes", () => {
   it("add the notes as paragraphs after what the user wrote, keeping the image", async () => {
     const calls = stubMessages(() => answer(meal));
 
-    await estimatorWith(true).withMemory(NOTES).estimate({ image, text: "a burger" });
+    await estimatorWith(true).withMemory(NOTES).estimate({ images: [image], text: "a burger" });
 
     expect((calls[0]!.body as RequestBody).messages[0]!.content).toMatchObject([
       { type: "image" },
@@ -180,7 +180,7 @@ describe("meal requests with notes", () => {
   it("send the food note but not the place for a photo without a caption", async () => {
     const calls = stubMessages(() => answer(meal));
 
-    await estimatorWith(true).withMemory(NOTES).estimate({ image });
+    await estimatorWith(true).withMemory(NOTES).estimate({ images: [image] });
 
     expect(userText(calls[0]!.body)).toBe(`Estimate this meal.\n\n${FOOD}`);
   });
@@ -216,8 +216,8 @@ describe("other requests with notes", () => {
     const text = await sentText(
       [
         "route",
-        { kind: "meal" },
-        (e) => e.routeAfterRecipe({ text: "no egg", title: "Rice", ingredients: [], offered: [] }),
+        { kind: "meal", portions: 0 },
+        (e) => e.routeAfterRecipe({ text: "no egg", title: "Rice", portions: 1, ingredients: [], offered: [] }),
       ],
       true,
     );

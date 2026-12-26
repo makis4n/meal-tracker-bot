@@ -104,7 +104,7 @@ type Call = [label: string, reply: unknown, run: (estimator: Estimator) => Promi
 
 const callsWithUserWords: Call[] = [
   ["a described meal", meal, (e) => e.estimate({ text: USER_TEXT })],
-  ["a captioned photo", meal, (e) => e.estimate({ image, text: USER_TEXT })],
+  ["a captioned photo", meal, (e) => e.estimate({ images: [image], text: USER_TEXT })],
   ["a correction", meal, (e) => e.revise(meal, "it was a single")],
   [
     "a follow-up message",
@@ -133,8 +133,8 @@ const recipeCalls: Call[] = [
   ],
   [
     "routeAfterRecipe",
-    { kind: "recipe_change" },
-    (e) => e.routeAfterRecipe({ text: "no egg", title: "Rice", ingredients: [], offered: [] }),
+    { kind: "recipe_change", portions: 0 },
+    (e) => e.routeAfterRecipe({ text: "no egg", title: "Rice", portions: 1, ingredients: [], offered: [] }),
   ],
 ];
 
@@ -157,8 +157,8 @@ describe("which requests may search the web", () => {
   });
 
   it.each([
-    ["no caption", { image }],
-    ["an empty caption", { image, text: "" }],
+    ["no caption", { images: [image] }],
+    ["an empty caption", { images: [image], text: "" }],
   ])("sends the plain request for a photo with %s", async (_label, input) => {
     const plain = await plainSystemPrompt();
     const calls = stubMessages(() => answer(meal));
@@ -478,7 +478,7 @@ describe("the source an answer may claim", () => {
     stubMessages(() => answer(meal));
 
     await expect(
-      estimatorWith(true).estimate({ image: { base64: "AQID", mediaType: "image/jpeg" } }),
+      estimatorWith(true).estimate({ images: [{ base64: "AQID", mediaType: "image/jpeg" }] }),
     ).resolves.toMatchObject({ source: "" });
   });
 });
