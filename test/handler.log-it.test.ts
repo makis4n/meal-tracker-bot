@@ -45,6 +45,7 @@ const option = (name: string, calories: number, protein_g: number, estimated = f
   protein_g,
   carbs_g: 30,
   fat_g: 20.5,
+  carbs_fat_estimated: estimated,
   estimated,
   reason: "Lean.",
 });

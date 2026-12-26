@@ -116,6 +116,40 @@ describe("carbs and fat of a meal", () => {
   });
 });
 
+describe("carbs and fat of a suggested option", () => {
+  it.each([
+    [false, false, "Confidence: high. From Diner."],
+    [false, true, "Confidence: high. From Diner. Carbs and fat are estimates."],
+    [true, true, "Confidence: low. From Diner. Estimated figures."],
+  ])("with estimated %s and carbs_fat_estimated %s say so once logged", async (estimated, carbs_fat_estimated, line) => {
+    const bot = createBot();
+    bot.estimator.willSuggest({
+      found: true,
+      restaurant: "Diner",
+      options: [
+        {
+          name: "Salad",
+          calories: 450,
+          protein_g: 38,
+          carbs_g: 20,
+          fat_g: 24,
+          carbs_fat_estimated,
+          estimated,
+          reason: "",
+        },
+      ],
+      note: "",
+    });
+    await bot.send({ text: "/suggest diner" });
+    expect(bot.telegram.lastText).not.toMatch(/carb|g fat/i);
+
+    await bot.send({ text: "1" });
+
+    expect(firstLine(bot)).toBe("Salad: 450 kcal, 38 g protein, 20 g carbs, 24 g fat");
+    expect(bot.telegram.lastText).toContain(`\n${line}\n`);
+  });
+});
+
 describe("carbs and fat of a recipe", () => {
   const stew: Recipe = {
     is_recipe: true,

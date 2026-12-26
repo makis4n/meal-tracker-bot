@@ -21,10 +21,11 @@ const SuggestPayloadSchema = z.object({
         protein_g: true,
         carbs_g: true,
         fat_g: true,
+        carbs_fat_estimated: true,
         estimated: true,
       })
       // Options stored before carbs and fat were tracked have none.
-      .partial({ carbs_g: true, fat_g: true }),
+      .partial({ carbs_g: true, fat_g: true, carbs_fat_estimated: true }),
   ),
 });
 

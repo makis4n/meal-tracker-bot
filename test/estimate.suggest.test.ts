@@ -7,7 +7,7 @@ const menu: Suggestions = {
   found: true,
   restaurant: "Bastard Burgers",
   options: [
-    { name: "Single", calories: 520, protein_g: 28, carbs_g: 40, fat_g: 27, estimated: false, reason: "Lean" },
+    { name: "Single", calories: 520, protein_g: 28, carbs_g: 40, fat_g: 27, carbs_fat_estimated: false, estimated: false, reason: "Lean" },
   ],
   note: "",
 };

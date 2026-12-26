@@ -267,7 +267,7 @@ describe("what is not learned from", () => {
     const menu: Suggestions = {
       found: true,
       restaurant: "Diner",
-      options: [{ name: "Salad", calories: 450, protein_g: 38, carbs_g: 20, fat_g: 24, estimated: false, reason: "" }],
+      options: [{ name: "Salad", calories: 450, protein_g: 38, carbs_g: 20, fat_g: 24, carbs_fat_estimated: false, estimated: false, reason: "" }],
       note: "",
     };
     const bot = createBot();

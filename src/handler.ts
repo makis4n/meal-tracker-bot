@@ -420,13 +420,16 @@ async function logOption(
     return;
   }
   const { name, calories, protein_g, carbs_g, fat_g, estimated } = option;
+  let caveat = "";
+  if (estimated) caveat = " Estimated figures.";
+  else if (option.carbs_fat_estimated) caveat = " Carbs and fat are estimates.";
   const estimate: MealEstimate = {
     is_meal: true,
     description: name,
     // A menu gives no weight.
     items: [{ name, grams: 0, calories, protein_g, carbs_g, fat_g }],
     confidence: estimated ? "low" : "high",
-    note: `From ${restaurant}.${estimated ? " Estimated figures." : ""}`,
+    note: `From ${restaurant}.${caveat}`,
     source: "",
   };
   await logMeal(estimate, "text", message.text ?? null, message, deps);
@@ -1159,12 +1162,13 @@ async function suggestOrder(
   const shown: SuggestPayload = {
     restaurant: suggestions.restaurant,
     options: shownOptions(suggestions).map(
-      ({ name, calories, protein_g, carbs_g, fat_g, estimated }) => ({
+      ({ name, calories, protein_g, carbs_g, fat_g, carbs_fat_estimated, estimated }) => ({
         name,
         calories,
         protein_g,
         carbs_g,
         fat_g,
+        carbs_fat_estimated,
         estimated,
       }),
     ),
