@@ -8,7 +8,7 @@ const recipe: Recipe = {
   is_recipe: true,
   title: "Rice",
   portions: 1,
-  ingredients: [{ name: "Rice", grams: 100, measure: "", calories: 360, protein_g: 7 }],
+  ingredients: [{ name: "Rice", grams: 100, measure: "", calories: 360, protein_g: 7, carbs_g: 79, fat_g: 1 }],
   steps: ["Boil the rice."],
   note: "",
   user_set_portions: false,

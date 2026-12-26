@@ -1,9 +1,10 @@
 import type { MealRow } from "./db";
+import { sumIfKnown } from "./nutrition";
 
 /** The columns of a meal that an export uses. */
 export type ExportMeal = Pick<
   MealRow,
-  "local_date" | "logged_at" | "description" | "calories" | "protein_g"
+  "local_date" | "logged_at" | "description" | "calories" | "protein_g" | "carbs_g" | "fat_g"
 >;
 
 export interface ExportFile {
@@ -37,12 +38,26 @@ function textCell(text: string): string {
 const csv = (rows: (string | number)[][]) =>
   BYTE_ORDER_MARK + rows.map((row) => `${row.join(",")}\r\n`).join("");
 
+/** A whole number, or an empty cell for a figure that is not known. */
+const wholeCell = (value: number | null) => (value === null ? "" : Math.round(value));
+
+const NUTRITION_HEADERS = ["Calories (kcal)", "Protein (g)", "Carbs (g)", "Fat (g)"];
+
+/** The cells under `NUTRITION_HEADERS`, summed over the given meals. */
+const nutritionCells = (meals: ExportMeal[]) => [
+  wholeCell(meals.reduce((total, meal) => total + meal.calories, 0)),
+  wholeCell(meals.reduce((total, meal) => total + meal.protein_g, 0)),
+  wholeCell(sumIfKnown(meals, "carbs_g")),
+  wholeCell(sumIfKnown(meals, "fat_g")),
+];
+
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 /**
  * Build the two files of an export: every meal, and the totals of each day with a meal.
  *
  * Numbers are whole, because a spreadsheet set to Swedish does not read "42.5" as a number.
+ * Carbs and fat are empty for a meal from before they were tracked, and for a day with one.
  *
  * @param meals The meals, oldest first. At least one.
  * @param timeZone IANA timezone name for the times.
@@ -57,13 +72,11 @@ export function buildExport(meals: ExportMeal[], timeZone: string): [ExportFile,
     minute: "2-digit",
     hourCycle: "h23",
   });
-  const days = new Map<string, { count: number; calories: number; protein_g: number }>();
+  const days = new Map<string, ExportMeal[]>();
   for (const meal of meals) {
-    const day = days.get(meal.local_date) ?? { count: 0, calories: 0, protein_g: 0 };
-    day.count += 1;
-    day.calories += meal.calories;
-    day.protein_g += meal.protein_g;
-    days.set(meal.local_date, day);
+    const day = days.get(meal.local_date);
+    if (day) day.push(meal);
+    else days.set(meal.local_date, [meal]);
   }
   const dates = [...days.keys()];
   const period = `${dates[0]}-to-${dates.at(-1)}`;
@@ -73,13 +86,12 @@ export function buildExport(meals: ExportMeal[], timeZone: string): [ExportFile,
       name: `meals-${period}.csv`,
       caption: `Every meal: ${plural(meals.length, "meal")}`,
       content: csv([
-        ["Date", "Time", "Meal", "Calories (kcal)", "Protein (g)"],
+        ["Date", "Time", "Meal", ...NUTRITION_HEADERS],
         ...meals.map((meal) => [
           meal.local_date,
           clock.format(meal.logged_at * 1000),
           textCell(meal.description),
-          Math.round(meal.calories),
-          Math.round(meal.protein_g),
+          ...nutritionCells([meal]),
         ]),
       ]),
     },
@@ -87,13 +99,8 @@ export function buildExport(meals: ExportMeal[], timeZone: string): [ExportFile,
       name: `days-${period}.csv`,
       caption: `Daily totals: ${plural(days.size, "day")}. Days with nothing logged are left out.`,
       content: csv([
-        ["Date", "Meals", "Calories (kcal)", "Protein (g)"],
-        ...[...days].map(([date, day]) => [
-          date,
-          day.count,
-          Math.round(day.calories),
-          Math.round(day.protein_g),
-        ]),
+        ["Date", "Meals", ...NUTRITION_HEADERS],
+        ...[...days].map(([date, day]) => [date, day.length, ...nutritionCells(day)]),
       ]),
     },
   ];

@@ -193,6 +193,8 @@ describe("/plan", () => {
       description: "Theirs",
       calories: 900,
       protein_g: 60,
+      carbs_g: null,
+      fat_g: null,
       confidence: "medium" as const,
       note: "",
       items_json: "[]",

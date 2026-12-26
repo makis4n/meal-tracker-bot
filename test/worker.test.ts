@@ -160,6 +160,8 @@ describe("scheduled", () => {
       description: "Lunch",
       calories: 600,
       protein_g: 30,
+      carbs_g: null,
+      fat_g: null,
       confidence: "medium",
       note: "",
       items_json: "[]",

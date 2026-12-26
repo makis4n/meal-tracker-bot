@@ -113,7 +113,12 @@ describe("check and adjust", () => {
     const { estimator, telegram } = await cook(first);
 
     expect(estimator.recipeAdjustments).toEqual([
-      { request: "stew", recipe: first, portion: { calories, protein_g: protein }, aim: AIM },
+      {
+        request: "stew",
+        recipe: first,
+        portion: { calories, protein_g: protein, carbs_g: null, fat_g: null },
+        aim: AIM,
+      },
     ]);
     expect(telegram.actions).toEqual([OWNER, OWNER]);
   });
@@ -379,7 +384,7 @@ describe("changing a recipe by replying", () => {
       {
         request: "stew\nChange: more rice",
         recipe: revised,
-        portion: { calories: 1300, protein_g: 50 },
+        portion: { calories: 1300, protein_g: 50, carbs_g: null, fat_g: null },
         aim: AIM,
       },
     ]);
@@ -465,6 +470,8 @@ describe("recipes that cannot be changed", () => {
     portions: 1,
     calories: 100,
     protein_g: 5,
+    carbs_g: null,
+    fat_g: null,
     items_json: "[]",
   };
   const json = JSON.stringify(onAim);

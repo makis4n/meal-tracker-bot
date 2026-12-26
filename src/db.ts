@@ -1,7 +1,8 @@
 import type { MealEstimate } from "./estimate";
 import type { ExportMeal } from "./export";
+import type { CarbsAndFat } from "./nutrition";
 
-export interface MealRow {
+export interface MealRow extends CarbsAndFat {
   id: number;
   chat_id: number;
   local_date: string;
@@ -30,7 +31,15 @@ export interface MemberRow {
 
 export type MealUpdate = Pick<
   MealRow,
-  "description" | "calories" | "protein_g" | "confidence" | "note" | "items_json" | "source_url"
+  | "description"
+  | "calories"
+  | "protein_g"
+  | "carbs_g"
+  | "fat_g"
+  | "confidence"
+  | "note"
+  | "items_json"
+  | "source_url"
 >;
 
 /** What a saved meal keeps of a meal: everything but where its figures came from. */
@@ -48,7 +57,7 @@ export type SavedMealRow = SavedValues & {
   daily: number;
 };
 
-export interface RecipeRow {
+export interface RecipeRow extends CarbsAndFat {
   id: number;
   chat_id: number;
   /** The owner's /recipe message, or the reply that changed an earlier recipe. */
@@ -59,7 +68,7 @@ export interface RecipeRow {
   created_at: number;
   title: string;
   portions: number;
-  /** One portion, as are `protein_g` and `items_json`. */
+  /** One portion, as are the other figures and `items_json`. */
   calories: number;
   protein_g: number;
   items_json: string;
@@ -196,8 +205,8 @@ export async function insertMeal(db: D1Database, meal: NewMeal): Promise<number>
   const result = await db
     .prepare(
       `INSERT INTO meals (chat_id, local_date, logged_at, source, description, calories,
-         protein_g, confidence, note, items_json, user_text, source_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         protein_g, carbs_g, fat_g, confidence, note, items_json, user_text, source_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       meal.chat_id,
@@ -207,6 +216,8 @@ export async function insertMeal(db: D1Database, meal: NewMeal): Promise<number>
       meal.description,
       meal.calories,
       meal.protein_g,
+      meal.carbs_g,
+      meal.fat_g,
       meal.confidence,
       meal.note,
       meal.items_json,
@@ -228,13 +239,15 @@ export async function insertMeal(db: D1Database, meal: NewMeal): Promise<number>
 export async function updateMeal(db: D1Database, id: number, meal: MealUpdate): Promise<void> {
   await db
     .prepare(
-      `UPDATE meals SET description = ?, calories = ?, protein_g = ?, confidence = ?, note = ?,
-         items_json = ?, source_url = ? WHERE id = ?`,
+      `UPDATE meals SET description = ?, calories = ?, protein_g = ?, carbs_g = ?, fat_g = ?,
+         confidence = ?, note = ?, items_json = ?, source_url = ? WHERE id = ?`,
     )
     .bind(
       meal.description,
       meal.calories,
       meal.protein_g,
+      meal.carbs_g,
+      meal.fat_g,
       meal.confidence,
       meal.note,
       meal.items_json,
@@ -371,7 +384,7 @@ export async function mealsSince(
 ): Promise<ExportMeal[]> {
   const { results } = await db
     .prepare(
-      `SELECT local_date, logged_at, description, calories, protein_g FROM meals
+      `SELECT local_date, logged_at, description, calories, protein_g, carbs_g, fat_g FROM meals
        WHERE chat_id = ? AND local_date >= ? ORDER BY local_date, logged_at, id`,
     )
     .bind(chatId, fromDate ?? "")
@@ -446,13 +459,13 @@ export async function saveMeal(
   // `daily` is left out of the update, so a meal saved again under the same name stays daily.
   await db
     .prepare(
-      `INSERT INTO saved_meals (chat_id, name, description, calories, protein_g, confidence,
-         note, items_json, created_at, number)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+      `INSERT INTO saved_meals (chat_id, name, description, calories, protein_g, carbs_g,
+         fat_g, confidence, note, items_json, created_at, number)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
          (SELECT COALESCE(MAX(number), 0) + 1 FROM saved_meals WHERE chat_id = ?))
        ON CONFLICT (chat_id, name) DO UPDATE SET description = excluded.description,
          calories = excluded.calories, protein_g = excluded.protein_g,
-         confidence = excluded.confidence, note = excluded.note,
+         carbs_g = excluded.carbs_g, fat_g = excluded.fat_g, confidence = excluded.confidence, note = excluded.note,
          items_json = excluded.items_json, created_at = excluded.created_at`,
     )
     .bind(
@@ -461,6 +474,8 @@ export async function saveMeal(
       meal.description,
       meal.calories,
       meal.protein_g,
+      meal.carbs_g,
+      meal.fat_g,
       meal.confidence,
       meal.note,
       meal.items_json,
@@ -876,8 +891,8 @@ export async function insertRecipe(db: D1Database, recipe: NewRecipe): Promise<v
   await db
     .prepare(
       `INSERT INTO recipes (chat_id, request_message_id, reply_message_id, created_at, title,
-         portions, calories, protein_g, items_json, request, recipe_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         portions, calories, protein_g, carbs_g, fat_g, items_json, request, recipe_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       recipe.chat_id,
@@ -888,6 +903,8 @@ export async function insertRecipe(db: D1Database, recipe: NewRecipe): Promise<v
       recipe.portions,
       recipe.calories,
       recipe.protein_g,
+      recipe.carbs_g,
+      recipe.fat_g,
       recipe.items_json,
       recipe.request,
       recipe.recipe_json,

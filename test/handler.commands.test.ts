@@ -23,6 +23,8 @@ const SEEDED = {
   description: "Seeded",
   calories: 100,
   protein_g: 5,
+  carbs_g: null,
+  fat_g: null,
   confidence: "medium" as const,
   note: "",
   items_json: "[]",

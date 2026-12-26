@@ -6,8 +6,8 @@ import { at, createBot, estimateOf, meals, OWNER } from "./helpers";
 
 const FRIEND = 777;
 const ZONE = "Europe/Stockholm";
-const MEALS_HEADER = "Date,Time,Meal,Calories (kcal),Protein (g)";
-const DAYS_HEADER = "Date,Meals,Calories (kcal),Protein (g)";
+const MEALS_HEADER = "Date,Time,Meal,Calories (kcal),Protein (g),Carbs (g),Fat (g)";
+const DAYS_HEADER = "Date,Meals,Calories (kcal),Protein (g),Carbs (g),Fat (g)";
 const USAGE = "Usage: /export sends every meal. /export 30 sends the last 30 days.";
 
 /** The lines of a file, after checking its byte order mark and line endings. */
@@ -25,7 +25,7 @@ async function log(
   iso: string,
   userId = OWNER,
 ) {
-  bot.estimator.willReturn(estimateOf(name, calories, protein));
+  bot.estimator.willReturn(estimateOf(name, calories, protein, 60.4, 20));
   await bot.send({
     from: { id: userId },
     chat: { id: userId, type: "private" },
@@ -55,9 +55,9 @@ describe("/export", () => {
     expect(linesOf(mealsFile?.content)).toEqual([
       MEALS_HEADER,
       // Local time, in summer and in winter.
-      '2025-07-01,12:05,"Köttbullar, potatis",800,38',
-      '2026-12-21,12:30,"Chicken curry",640,42',
-      '2026-12-21,19:00,"Salmon and rice",710,45',
+      '2025-07-01,12:05,"Köttbullar, potatis",800,38,60,20',
+      '2026-12-21,12:30,"Chicken curry",640,42,60,20',
+      '2026-12-21,19:00,"Salmon and rice",710,45,60,20',
     ]);
     expect(daysFile).toMatchObject({
       chatId: OWNER,
@@ -66,8 +66,8 @@ describe("/export", () => {
     });
     expect(linesOf(daysFile?.content)).toEqual([
       DAYS_HEADER,
-      "2025-07-01,1,800,38",
-      "2026-12-21,2,1350,87",
+      "2025-07-01,1,800,38,60,20",
+      "2026-12-21,2,1350,87,121,40",
     ]);
   });
 
@@ -82,8 +82,8 @@ describe("/export", () => {
 
     expect(linesOf(bot.telegram.documents[0]?.content)).toEqual([
       MEALS_HEADER,
-      '2026-12-19,00:00,"First day",200,2',
-      '2026-12-21,08:00,"Today",300,3',
+      '2026-12-19,00:00,"First day",200,2,60,20',
+      '2026-12-21,08:00,"Today",300,3,60,20',
     ]);
     expect(linesOf(bot.telegram.documents[1]?.content)).toHaveLength(3);
   });
@@ -125,7 +125,7 @@ describe("/export", () => {
     expect(bot.telegram.documents.map((file) => file.chatId)).toEqual([FRIEND, FRIEND]);
     expect(linesOf(bot.telegram.documents[0]?.content)).toEqual([
       MEALS_HEADER,
-      '2026-12-21,11:00,"Friend lunch",600,20',
+      '2026-12-21,11:00,"Friend lunch",600,20,60,20',
     ]);
   });
 
@@ -166,6 +166,8 @@ describe("buildExport", () => {
     description: "Lunch",
     calories: 500,
     protein_g: 30,
+    carbs_g: 60,
+    fat_g: 20,
     ...fields,
   });
 
@@ -175,7 +177,7 @@ describe("buildExport", () => {
       ZONE,
     );
 
-    expect(linesOf(days.content)[1]).toBe("2026-12-21,2,201,21");
+    expect(linesOf(days.content)[1]).toBe("2026-12-21,2,201,21,120,40");
   });
 
   it.each([
@@ -189,7 +191,28 @@ describe("buildExport", () => {
   ])("writes the name %j safely", (description, cell) => {
     const [file] = buildExport([meal({ description })], ZONE);
 
-    expect(linesOf(file.content)[1]).toBe(`2026-12-21,12:00,${cell},500,30`);
+    expect(linesOf(file.content)[1]).toBe(`2026-12-21,12:00,${cell},500,30,60,20`);
+  });
+
+  it("leaves unknown carbs and fat empty, for the meal and for its whole day", () => {
+    const [mealsFile, daysFile] = buildExport(
+      [
+        meal({ local_date: "2026-12-20", carbs_g: 0, fat_g: 0 }),
+        meal({ carbs_g: null, fat_g: null }),
+        meal({}),
+      ],
+      ZONE,
+    );
+
+    expect(linesOf(mealsFile.content).slice(1)).toEqual([
+      '2026-12-20,12:00,"Lunch",500,30,0,0',
+      '2026-12-21,12:00,"Lunch",500,30,,',
+      '2026-12-21,12:00,"Lunch",500,30,60,20',
+    ]);
+    expect(linesOf(daysFile.content).slice(1)).toEqual([
+      "2026-12-20,1,500,30,0,0",
+      "2026-12-21,2,1000,60,,",
+    ]);
   });
 
   it("counts one meal and one day in the singular", () => {

@@ -347,6 +347,8 @@ describe("saving a recipe portion", () => {
       portions: 2,
       calories: 100,
       protein_g: 5,
+      carbs_g: null,
+      fat_g: null,
       items_json: "[]",
       request: null,
       recipe_json: null,

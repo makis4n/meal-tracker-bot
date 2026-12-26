@@ -1,6 +1,6 @@
 # meal-tracker-bot
 
-A personal Telegram bot on a Cloudflare Worker for tracking calories and protein. Send a meal photo or a description; Claude estimates it, the estimate is stored in D1, and the bot replies with the day's running total. A daily summary is sent at a time you choose. Only you can use it, plus any friends you give a password to, and photos are never stored.
+A personal Telegram bot on a Cloudflare Worker for tracking calories and protein, with carbs and fat recorded alongside. Send a meal photo or a description; Claude estimates it, the estimate is stored in D1, and the bot replies with the day's running total. A daily summary is sent at a time you choose. Only you can use it, plus any friends you give a password to, and photos are never stored.
 
 ## Setup
 
@@ -101,7 +101,8 @@ There is no limit on how much a friend can use. Set a monthly spend limit in the
 - Send a photo of a meal. A caption improves the estimate: weights, ingredients, brand, cooking method, or "I ate half" all override what the photo suggests. A nutrition label in the photo is read directly.
 - Or just describe what you ate, in English or Swedish.
 - Name a restaurant, chain, brand or packaged product ("bastard burgers double cheeseburger") and Claude searches the web for its published nutrition figures. The page they came from is stored with the meal but not shown in the reply. When nothing is published it estimates as usual. Home-cooked and unbranded food is not looked up, and neither is a photo without a caption. A lookup is slower and costs more: $10 per 1,000 searches, plus the tokens of the results.
-- Check a meal before you eat it with `/check` and a description, or send a photo with `/check` as its caption (any words after it describe the meal). The reply shows its calories and protein and what today would come to with it. Nothing is logged until you reply "log it", which logs exactly what was shown, without estimating it again.
+- Carbs and fat are estimated for every meal, but shown only in the reply to a meal (or to `/check`) and in `/export`. Daily totals, `/today`, `/week`, the summary, targets and recipes stay with calories and protein. Carbs are counted without fibre, as on European labels. Meals, saved meals and recipes stored before carbs and fat were tracked have none, and logging such a saved meal gives a meal without them.
+- Check a meal before you eat it with `/check` and a description, or send a photo with `/check` as its caption (any words after it describe the meal). The reply shows its calories, protein, carbs and fat and what today would come to with it. Nothing is logged until you reply "log it", which logs exactly what was shown, without estimating it again.
 - Ask what to order with `/suggest` and a restaurant. Claude searches the web for its menu and suggests up to four options that fit your aim per meal, or what is left of today's calorie target if that is less; without targets it picks the most protein for the calories. A `~` marks an estimated figure. Nothing is logged until you reply with an option's number, which logs that option with the figures found. It needs web search (`WEB_SEARCH`), and with up to three searches it is slower and costs more than a normal estimate.
 - To correct an estimate, send the correction as your next message ("that was a sticky toffee pudding", "the rice was 300 g"). Within an hour of the meal the bot works out whether your text corrects it or is something new, and a corrected meal is updated in place, never counted twice. Replying to the estimate, or to your original message, always corrects that meal, at any time.
 - Log a saved meal by sending its number or its name: it is logged instantly, without a model call. A saved meal is a snapshot of the meal it was saved from, so later corrections to that meal do not change it. Saved meals are numbered 1, 2, 3 in the order you saved them. Forgetting one moves the later ones down by a number, and the reply shows the new list.
@@ -112,9 +113,9 @@ There is no limit on how much a friend can use. Set a monthly spend limit in the
 | --- | --- |
 | `/today` | Today's meals and totals |
 | `/week` | The last 7 days and their average |
-| `/export` | Send every logged meal as two CSV files: one row per meal, and one row per day with its totals. Days with nothing logged are left out. Numbers are rounded to whole kcal and grams. The columns are separated by commas: if Excel shows each row in one column, as it can with Swedish settings, use Data > From Text/CSV instead of opening the file |
+| `/export` | Send every logged meal as two CSV files: one row per meal, and one row per day with its totals. Days with nothing logged are left out. Both have calories, protein, carbs and fat, rounded to whole kcal and grams. Carbs and fat are empty for a meal without them, and for a day with such a meal. The columns are separated by commas: if Excel shows each row in one column, as it can with Swedish settings, use Data > From Text/CSV instead of opening the file |
 | `/export 30` | The same for the last 30 days, counting today |
-| `/check mcspicy meal upsize` | A meal's calories and protein, without logging it. Also works as a photo caption. Reply "log it" to log exactly what was shown |
+| `/check mcspicy meal upsize` | A meal's calories, protein, carbs and fat, without logging it. Also works as a photo caption. Reply "log it" to log exactly what was shown |
 | `/suggest mcdonalds` | What to order at a restaurant to fit your targets. Needs web search. Reply with an option's number to log it |
 | `/undo` | Remove the last logged meal |
 | `/undo 2` | Remove meal 2 in today's `/today` list. The reply shows the list again, since later meals move up |

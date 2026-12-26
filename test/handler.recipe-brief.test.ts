@@ -333,6 +333,8 @@ describe("asking for the full recipe", () => {
       portions: 1,
       calories: 100,
       protein_g: 5,
+      carbs_g: null,
+      fat_g: null,
       items_json: "[]",
       request: "stew",
       recipe_json: null,

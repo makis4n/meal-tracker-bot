@@ -1,5 +1,6 @@
 import type { MemoryRow, Targets } from "./db";
 import type { MealEstimate } from "./estimate";
+import type { CarbsAndFat } from "./nutrition";
 import type { MealAim } from "./recipe";
 import type { Suggestions } from "./suggest";
 import type { Suggestion } from "./targets";
@@ -69,15 +70,23 @@ export function formatTotalsLine(label: string, totals: Macros, targets: Targets
   return `${label}: ${kcal(totals.calories)}${calorieTarget} kcal · ${grams(totals.protein_g)}${proteinTarget} g protein`;
 }
 
-type EstimatedMeal = Macros & Pick<MealEstimate, "description" | "items" | "confidence" | "note">;
+type EstimatedMeal = Macros &
+  CarbsAndFat &
+  Pick<MealEstimate, "description" | "items" | "confidence" | "note">;
 
-/** A meal's total, its items and the confidence in them. */
+/**
+ * A meal's total, its items and the confidence in them. This is the only text that gives carbs
+ * and fat: lists, daily totals and targets are about calories and protein. Unknown ones are
+ * left out.
+ */
 function mealLines(meal: EstimatedMeal): string[] {
   const shown =
     meal.items.length > MAX_ITEM_LINES ? meal.items.slice(0, MAX_ITEM_LINES - 1) : meal.items;
   const hidden = meal.items.length - shown.length;
+  const carbs = meal.carbs_g === null ? "" : `, ${grams(meal.carbs_g)} g carbs`;
+  const fat = meal.fat_g === null ? "" : `, ${grams(meal.fat_g)} g fat`;
   return [
-    `${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`,
+    `${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein${carbs}${fat}`,
     ...shown.map((item) => {
       // A suggested menu item is logged without a weight.
       const weight = item.grams > 0 ? `, ${grams(item.grams)} g` : "";

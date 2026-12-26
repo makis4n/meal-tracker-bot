@@ -128,3 +128,38 @@ describe("0012_memory", () => {
     expect(await rows("SELECT * FROM weights")).toEqual([]);
   });
 });
+
+describe("0015_carbs_and_fat", () => {
+  it("leaves carbs and fat unknown on existing rows and changes nothing else", async () => {
+    const split = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0015_"));
+    expect(split).toBeGreaterThan(0);
+    await reset();
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS.slice(0, split));
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO meals (chat_id, local_date, logged_at, source, description, calories,
+           protein_g, confidence, items_json)
+         VALUES (1, '2026-12-21', 0, 'text', 'Stew', 500, 30, 'medium', '[]')`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO saved_meals (chat_id, name, description, calories, protein_g, confidence,
+           items_json, created_at, number)
+         VALUES (1, 'stew', 'Stew', 500, 30, 'medium', '[]', 0, 1)`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO recipes (chat_id, request_message_id, reply_message_id, created_at, title,
+           portions, calories, protein_g, items_json)
+         VALUES (1, 1, 2, 0, 'Stew', 4, 500, 30, '[]')`,
+      ),
+    ]);
+    const tables = ["meals", "saved_meals", "recipes"];
+    const all = () => Promise.all(tables.map((table) => rows(`SELECT * FROM ${table}`)));
+    const before = await all();
+
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+    expect(await all()).toEqual(
+      before.map(([row]) => [{ ...row, carbs_g: null, fat_g: null }]),
+    );
+  });
+});

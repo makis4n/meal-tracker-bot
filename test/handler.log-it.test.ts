@@ -43,6 +43,8 @@ const option = (name: string, calories: number, protein_g: number, estimated = f
   name,
   calories,
   protein_g,
+  carbs_g: 30,
+  fat_g: 20.5,
   estimated,
   reason: "Lean.",
 });
@@ -392,6 +394,8 @@ describe("choosing a suggested option", () => {
           description: name,
           calories,
           protein_g,
+          carbs_g: 30,
+          fat_g: 20.5,
           confidence,
           note,
           source: "text",
@@ -400,11 +404,13 @@ describe("choosing a suggested option", () => {
           logged_at: date,
         },
       ]);
-      expect(JSON.parse(logged[0]!.items_json)).toEqual([{ name, grams: 0, calories, protein_g }]);
+      expect(JSON.parse(logged[0]!.items_json)).toEqual([
+        { name, grams: 0, calories, protein_g, carbs_g: 30, fat_g: 20.5 },
+      ]);
       expect(bot.telegram.sent.at(-1)).toMatchObject({ replyTo: 2 });
       expect(bot.telegram.lastText).toBe(
         [
-          `${name}: ${calories} kcal, ${protein_g} g protein`,
+          `${name}: ${calories} kcal, ${protein_g} g protein, 30 g carbs, 20.5 g fat`,
           `• ${name}: ${calories} kcal, ${protein_g} g`,
           `Confidence: ${confidence}. ${note}`,
           "",

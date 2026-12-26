@@ -213,6 +213,8 @@ describe("formatEstimateReply", () => {
         description: "Feast",
         calories: 2500,
         protein_g: 90,
+        carbs_g: 210,
+        fat_g: 80.25,
         items: Array.from({ length: itemCount }, (_, i) => ({
           name: `Item ${i + 1}`,
           grams: 100,
@@ -230,7 +232,7 @@ describe("formatEstimateReply", () => {
   it("lays out the meal, its items, the confidence and note, and the totals against targets", () => {
     expect(reply(1, "Portion unclear.")).toBe(
       [
-        "Feast: 2,500 kcal, 90 g protein",
+        "Feast: 2,500 kcal, 90 g protein, 210 g carbs, 80.3 g fat",
         "• Item 1, 100 g: 100 kcal, 5 g",
         "Confidence: low. Portion unclear.",
         "",
@@ -266,6 +268,8 @@ describe("item lines", () => {
     description: "Lunch",
     calories: 550,
     protein_g: 40,
+    carbs_g: null,
+    fat_g: null,
     items: [
       { name: "Salad", grams: 0, calories: 450, protein_g: 38 },
       { name: "Bread", grams: 40, calories: 100, protein_g: 2 },
@@ -348,8 +352,8 @@ describe("portionRecipe", () => {
     title: "Stew",
     portions,
     ingredients: [
-      { name: "Beef", grams: 500, measure: "", calories: 1000.4, protein_g: 100.26 },
-      { name: "Beans", grams: 250, measure: "2 tins", calories: 300.4, protein_g: 20.33 },
+      { name: "Beef", grams: 500, measure: "", calories: 1000.4, protein_g: 100.26, carbs_g: 0, fat_g: 70.5 },
+      { name: "Beans", grams: 250, measure: "2 tins", calories: 300.4, protein_g: 20.33, carbs_g: 40.1, fat_g: 2 },
     ],
     steps: [],
     note: "",
@@ -362,13 +366,13 @@ describe("portionRecipe", () => {
     expect(batch.calories).toBeCloseTo(1300.8);
     expect(batch.protein_g).toBeCloseTo(120.59);
     // 433.6 kcal and 40.197 g.
-    expect(portion).toEqual({ calories: 434, protein_g: 40.2 });
+    expect(portion).toEqual({ calories: 434, protein_g: 40.2, carbs_g: 13.4, fat_g: 24.2 });
   });
 
   it("divides each ingredient, rounding calories whole and grams and protein to one decimal", () => {
     expect(portionRecipe(recipe(3)).items).toEqual([
-      { name: "Beef", grams: 166.7, calories: 333, protein_g: 33.4 },
-      { name: "Beans", grams: 83.3, calories: 100, protein_g: 6.8 },
+      { name: "Beef", grams: 166.7, calories: 333, protein_g: 33.4, carbs_g: 0, fat_g: 23.5 },
+      { name: "Beans", grams: 83.3, calories: 100, protein_g: 6.8, carbs_g: 13.4, fat_g: 0.7 },
     ]);
   });
 
@@ -390,7 +394,7 @@ describe("portionRecipe", () => {
     expect(portionRecipe({ ...recipe(2), ingredients: [] })).toEqual({
       portions: 2,
       batch: { calories: 0, protein_g: 0 },
-      portion: { calories: 0, protein_g: 0 },
+      portion: { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0 },
       items: [],
     });
   });
@@ -607,6 +611,8 @@ describe("formatCheckReply", () => {
           description: "Burger",
           calories: 650,
           protein_g: 45,
+          carbs_g: 0,
+          fat_g: 51,
           items: [{ name: "Patty", grams: 150, calories: 650, protein_g: 45 }],
           confidence: "low",
           note: "Size is a guess.",
@@ -616,7 +622,7 @@ describe("formatCheckReply", () => {
       }),
     ).toBe(
       [
-        "Burger: 650 kcal, 45 g protein",
+        "Burger: 650 kcal, 45 g protein, 0 g carbs, 51 g fat",
         "• Patty, 150 g: 650 kcal, 45 g",
         "Confidence: low. Size is a guess.",
         "",
@@ -632,6 +638,8 @@ describe("formatSuggestions", () => {
     name: "Salad",
     calories: 450,
     protein_g: 38,
+    carbs_g: 20,
+    fat_g: 24,
     estimated: false,
     reason: "Lean.",
     ...fields,

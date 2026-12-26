@@ -15,13 +15,21 @@ import {
 } from "./recipe";
 import { SUGGEST_SYSTEM_PROMPT, SuggestionsSchema, type Suggestions } from "./suggest";
 
+const ItemSchema = z.object({
+  name: z.string(),
+  grams: z.number(),
+  calories: z.number(),
+  protein_g: z.number(),
+  carbs_g: z.number(),
+  fat_g: z.number(),
+});
+
 // No totals on purpose: the code sums the items rather than trusting model arithmetic.
 export const MealEstimateSchema = z.object({
   is_meal: z.boolean(),
   description: z.string(),
-  items: z.array(
-    z.object({ name: z.string(), grams: z.number(), calories: z.number(), protein_g: z.number() }),
-  ),
+  // Meals stored before carbs and fat were tracked have none. New answers must (see below).
+  items: z.array(ItemSchema.partial({ carbs_g: true, fat_g: true })),
   confidence: z.enum(["low", "medium", "high"]),
   note: z.string(),
   // The page published figures came from, or "". Model text: read it through `sourceUrl`.
@@ -91,7 +99,10 @@ export type FollowUp = z.infer<typeof FollowUpSchema>;
 
 // What the model is asked for also has `remember`, a lasting fact the user's words state, or "".
 // It is not in the schemas above, which are also the shapes of what is stored.
-const MealAnswerSchema = MealEstimateSchema.extend({ remember: z.string() });
+const MealAnswerSchema = MealEstimateSchema.extend({
+  items: z.array(ItemSchema),
+  remember: z.string(),
+});
 const FollowUpAnswerSchema = FollowUpSchema.extend({ estimate: MealAnswerSchema });
 const RecipeAnswerSchema = RecipeSchema.extend({ remember: z.string() });
 const RecipeChangeAnswerSchema = RecipeChangeSchema.extend({ remember: z.string() });
@@ -183,11 +194,11 @@ export class EstimateError extends Error {
   }
 }
 
-const SYSTEM_PROMPT = `You estimate what one person ate, from a photo, a short description, or both, for their personal calorie and protein log.
+const SYSTEM_PROMPT = `You estimate what one person ate, from a photo, a short description, or both, for their personal log of calories, protein, carbs and fat.
 
 Anything the user states, such as weights, ingredients, brand, cooking method or "half of this", is fact and overrides what the photo suggests. Weights are as eaten, so cooked weight for cooked food. Include cooking fat, dressings and sauces as their own items when they are likely present, since they are the usual source of under-counting. If the photo shows a nutrition label or packaging with figures, read the figures and scale them to the amount eaten instead of estimating.
 
-Give one item per distinct food, each with its weight in grams, calories and grams of protein. The description is a short name for the whole meal, about six words at most. Confidence reflects mostly how sure you are about portion sizes. The note is one short sentence naming the biggest uncertainty, or an empty string if there is none. The source is an empty string by default.
+Give one item per distinct food, each with its weight in grams, calories and grams of protein, carbs and fat. Carbs are as on a European label, so without fibre. An item in an earlier estimate that has no carbs or fat yet gets them estimated. The description is a short name for the whole meal, about six words at most. Confidence reflects mostly how sure you are about portion sizes. The note is one short sentence naming the biggest uncertainty, or an empty string if there is none. The source is an empty string by default.
 
 The remember field is for a lasting fact about how this person eats or cooks that their own words in this message state: a usual portion, a product they always use, the size of their plates or bowls, how they cook. Write it as one short plain sentence, for example "Rice portions are about 250 g cooked." Leave it as an empty string for anything that is only about this meal (what it was, or how much of it they ate this time), for anything already in the notes they have given, for anything inferred from a photo, and whenever in doubt.
 
@@ -561,7 +572,7 @@ In summary, say in one or two short sentences what changed and whether the dish 
 
 When an ingredient was removed, list in alternatives up to three ingredients that could take its place, each with an amount for the whole batch, like "courgette (160 g)". Otherwise leave the list empty. Do not add any of them to the recipe.
 
-If the change names something the user was offered earlier (the request above lists what was offered), add that ingredient with a sensible amount, with its grams, measure, calories and protein.
+If the change names something the user was offered earlier (the request above lists what was offered), add that ingredient with a sensible amount, with its grams, measure, calories, protein, carbs and fat.
 
 Set full to true only when the cook needs the whole recipe again: the number of portions changed, several ingredients changed, or the method changed beyond dropping a mention of the removed ingredient. A single ingredient removed or swapped is not full.
 

@@ -235,16 +235,27 @@ export function withRemember(value: object) {
   };
 }
 
-/** A one-item estimate. */
+/** A one-item estimate. Without carbs and fat, it is like one stored before those were tracked. */
 export function estimateOf(
   description: string,
   calories: number,
   protein_g: number,
+  carbs_g?: number,
+  fat_g?: number,
 ): MealEstimate {
   return {
     is_meal: true,
     description,
-    items: [{ name: description, grams: 100, calories, protein_g }],
+    items: [
+      {
+        name: description,
+        grams: 100,
+        calories,
+        protein_g,
+        ...(carbs_g === undefined ? {} : { carbs_g }),
+        ...(fat_g === undefined ? {} : { fat_g }),
+      },
+    ],
     confidence: "medium",
     note: "",
     source: "",

@@ -5,17 +5,17 @@ import { estimateOf, withRemember } from "./helpers";
 import { stubFetch } from "./network";
 
 const meal: MealEstimate = {
-  ...estimateOf("Double cheeseburger", 850, 48),
+  ...estimateOf("Double cheeseburger", 850, 48, 45, 52),
   source: "https://example.com/menu",
 };
-const otherMeal = estimateOf("Something else", 100, 1);
+const otherMeal = estimateOf("Something else", 100, 1, 20, 2);
 const followUp = { target: "previous_meal" as const, estimate: meal };
 
 const recipe: Recipe = {
   is_recipe: true,
   title: "Rice",
   portions: 1,
-  ingredients: [{ name: "Rice", grams: 100, measure: "", calories: 360, protein_g: 7 }],
+  ingredients: [{ name: "Rice", grams: 100, measure: "", calories: 360, protein_g: 7, carbs_g: 79, fat_g: 1 }],
   steps: ["Boil the rice."],
   note: "",
   user_set_portions: false,

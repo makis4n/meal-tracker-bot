@@ -14,12 +14,17 @@ const SuggestPayloadSchema = z.object({
   restaurant: z.string(),
   // Only the options that were shown, so that their numbers are the ones in the answer.
   options: z.array(
-    SuggestionsSchema.shape.options.element.pick({
-      name: true,
-      calories: true,
-      protein_g: true,
-      estimated: true,
-    }),
+    SuggestionsSchema.shape.options.element
+      .pick({
+        name: true,
+        calories: true,
+        protein_g: true,
+        carbs_g: true,
+        fat_g: true,
+        estimated: true,
+      })
+      // Options stored before carbs and fat were tracked have none.
+      .partial({ carbs_g: true, fat_g: true }),
   ),
 });
 

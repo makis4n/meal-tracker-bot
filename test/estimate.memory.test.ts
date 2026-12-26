@@ -20,13 +20,13 @@ const FOOD = `${FOOD_LABEL}: ${NOTES.food}`;
 const PLACE = `${PLACE_LABEL}: ${NOTES.place}`;
 const RECIPES = `${RECIPES_LABEL}: ${NOTES.recipes}`;
 
-const meal = estimateOf("Burger", 850, 48);
+const meal = estimateOf("Burger", 850, 48, 45, 52);
 const followUp = { target: "previous_meal" as const, estimate: meal };
 const recipe: Recipe = {
   is_recipe: true,
   title: "Rice",
   portions: 1,
-  ingredients: [{ name: "Rice", grams: 100, measure: "", calories: 360, protein_g: 7 }],
+  ingredients: [{ name: "Rice", grams: 100, measure: "", calories: 360, protein_g: 7, carbs_g: 79, fat_g: 1 }],
   steps: ["Boil the rice."],
   note: "",
   user_set_portions: false,
@@ -35,7 +35,7 @@ const change = { recipe, summary: "", alternatives: [], full: true };
 const menu: Suggestions = {
   found: true,
   restaurant: "Diner",
-  options: [{ name: "Salad", calories: 450, protein_g: 38, estimated: false, reason: "" }],
+  options: [{ name: "Salad", calories: 450, protein_g: 38, carbs_g: 20, fat_g: 24, estimated: false, reason: "" }],
   note: "",
 };
 const readBodyAnswer: Body = {

@@ -44,6 +44,7 @@ import {
   type MemorySection,
 } from "./format";
 import { addFact, cleanFact, NOTE_LIMIT, noteIsFull } from "./learn";
+import { sumIfKnown } from "./nutrition";
 import {
   AIM_TOLERANCE,
   aimError,
@@ -418,12 +419,12 @@ async function logOption(
     await reply(message, `There is no option ${choice}. ${offered}`, deps);
     return;
   }
-  const { name, calories, protein_g, estimated } = option;
+  const { name, calories, protein_g, carbs_g, fat_g, estimated } = option;
   const estimate: MealEstimate = {
     is_meal: true,
     description: name,
     // A menu gives no weight.
-    items: [{ name, grams: 0, calories, protein_g }],
+    items: [{ name, grams: 0, calories, protein_g, carbs_g, fat_g }],
     confidence: estimated ? "low" : "high",
     note: `From ${restaurant}.${estimated ? " Estimated figures." : ""}`,
     source: "",
@@ -1109,10 +1110,10 @@ async function checkMeal(
   const { remember, ...estimate } = answer;
   const chatId = message.chat.id;
   const date = localDate(message.date, deps.config.timeZone);
-  const { calories, protein_g } = mealValues(estimate);
+  const { calories, protein_g, carbs_g, fat_g } = mealValues(estimate);
   const logged = await store.totalsForDate(deps.db, chatId, date);
   const text = formatCheckReply({
-    meal: { ...estimate, calories, protein_g },
+    meal: { ...estimate, calories, protein_g, carbs_g, fat_g },
     totals: { calories: logged.calories + calories, protein_g: logged.protein_g + protein_g },
     targets: await store.getTargets(deps.db, chatId),
   });
@@ -1157,12 +1158,16 @@ async function suggestOrder(
   const sent = await reply(message, formatSuggestions({ suggestions, budget }), deps);
   const shown: SuggestPayload = {
     restaurant: suggestions.restaurant,
-    options: shownOptions(suggestions).map(({ name, calories, protein_g, estimated }) => ({
-      name,
-      calories,
-      protein_g,
-      estimated,
-    })),
+    options: shownOptions(suggestions).map(
+      ({ name, calories, protein_g, carbs_g, fat_g, estimated }) => ({
+        name,
+        calories,
+        protein_g,
+        carbs_g,
+        fat_g,
+        estimated,
+      }),
+    ),
   };
   await keepAside("suggest", shown, sent.message_id, message, deps);
 }
@@ -1216,6 +1221,8 @@ async function logSaved(
     description: saved.description,
     calories: saved.calories,
     protein_g: saved.protein_g,
+    carbs_g: saved.carbs_g,
+    fat_g: saved.fat_g,
     confidence: saved.confidence,
     note: saved.note,
     items_json: saved.items_json,
@@ -1518,6 +1525,8 @@ async function cookRecipe(
     portions,
     calories: portion.calories,
     protein_g: portion.protein_g,
+    carbs_g: portion.carbs_g,
+    fat_g: portion.fat_g,
     items_json: JSON.stringify(items),
     // Trailing punctuation is dropped first, so the history never reads "no peppers..".
     request: offered ? `${job.request.replace(/[.!?\s]+$/, "")}.${offered}` : job.request,
@@ -1678,6 +1687,8 @@ async function replyWithEstimate(
       ...estimate,
       calories: values.calories,
       protein_g: values.protein_g,
+      carbs_g: values.carbs_g,
+      fat_g: values.fat_g,
     },
     dayLabel: dayLabel(date, localDate(message.date, deps.config.timeZone)),
     totals: await store.totalsForDate(deps.db, chatId, date),
@@ -1692,10 +1703,15 @@ async function replyWithEstimate(
 function mealValues(estimate: MealEstimate): store.MealUpdate {
   const sum = (key: "calories" | "protein_g") =>
     estimate.items.reduce((total, item) => total + item[key], 0);
+  const oneDecimal = (value: number) => Math.round(value * 10) / 10;
+  const carbs = sumIfKnown(estimate.items, "carbs_g");
+  const fat = sumIfKnown(estimate.items, "fat_g");
   return {
     description: estimate.description,
     calories: Math.round(sum("calories")),
-    protein_g: Math.round(sum("protein_g") * 10) / 10,
+    protein_g: oneDecimal(sum("protein_g")),
+    carbs_g: carbs === null ? null : oneDecimal(carbs),
+    fat_g: fat === null ? null : oneDecimal(fat),
     confidence: estimate.confidence,
     note: estimate.note,
     items_json: JSON.stringify(estimate.items),
@@ -1709,6 +1725,8 @@ function recipeValues(recipe: store.RecipeRow): store.SavedValues {
     description: recipe.title,
     calories: recipe.calories,
     protein_g: recipe.protein_g,
+    carbs_g: recipe.carbs_g,
+    fat_g: recipe.fat_g,
     confidence: "medium",
     note:
       recipe.portions === 1

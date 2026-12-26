@@ -1,4 +1,16 @@
 import { z } from "zod";
+import { sumIfKnown, type CarbsAndFat } from "./nutrition";
+
+const IngredientSchema = z.object({
+  name: z.string(),
+  grams: z.number(),
+  // How a cook would measure it when not by weight, such as "2 tbsp", or "" if grams are it.
+  measure: z.string(),
+  calories: z.number(),
+  protein_g: z.number(),
+  carbs_g: z.number(),
+  fat_g: z.number(),
+});
 
 // No totals on purpose, as for estimates. No min, max or integer constraints either:
 // structured outputs reject some JSON Schema keywords, so the code clamps instead.
@@ -6,19 +18,15 @@ export const RecipeSchema = z.object({
   is_recipe: z.boolean(),
   title: z.string(),
   portions: z.number(),
-  ingredients: z.array(
-    z.object({
-      name: z.string(),
-      grams: z.number(),
-      // How a cook would measure it when not by weight, such as "2 tbsp", or "" if grams are it.
-      measure: z.string(),
-      calories: z.number(),
-      protein_g: z.number(),
-    }),
-  ),
+  ingredients: z.array(IngredientSchema),
   steps: z.array(z.string()),
   note: z.string(),
   user_set_portions: z.boolean(),
+});
+
+// Recipes stored before carbs and fat were tracked have none.
+const StoredRecipeSchema = RecipeSchema.extend({
+  ingredients: z.array(IngredientSchema.partial({ carbs_g: true, fat_g: true })),
 });
 
 /**
@@ -38,11 +46,12 @@ export function readStoredRecipe(json: unknown): Recipe | null {
           ),
         }
       : json;
-  const parsed = RecipeSchema.safeParse(withMeasures);
+  const parsed = StoredRecipeSchema.safeParse(withMeasures);
   return parsed.success ? parsed.data : null;
 }
 
-export type Recipe = z.infer<typeof RecipeSchema>;
+/** A recipe, new or stored. */
+export type Recipe = z.infer<typeof StoredRecipeSchema>;
 
 /** The answer to a change of a recipe. */
 export const RecipeChangeSchema = z.object({
@@ -56,7 +65,8 @@ export const RecipeChangeSchema = z.object({
   full: z.boolean(),
 });
 
-export type RecipeChange = z.infer<typeof RecipeChangeSchema>;
+/** A change whose recipe is handled like any other, new or stored. */
+export type RecipeChange = Omit<z.infer<typeof RecipeChangeSchema>, "recipe"> & { recipe: Recipe };
 
 /** What one portion should come to. */
 export interface PortionAim {
@@ -141,7 +151,7 @@ export const RECIPE_SYSTEM_PROMPT = `You write a practical home recipe for one p
 
 The user names a dish and may state ingredients and amounts they already have. Stated amounts are fixed: exactly that amount goes into the batch. Choose the remaining ingredients and their amounts, and the number of portions, so that one portion is as close as possible to the per-portion aim when one is given, giving priority to protein and then to calories. If the user states a number of portions or a size per portion, that overrides the aim. Set user_set_portions to true when the user's message fixes the number of portions or the size of one portion ("4 portions", "600 kcal each"), otherwise false.
 
-List every ingredient, including cooking fat and sauces, with its raw weight in grams for the whole batch and the calories and grams of protein of that whole amount. Convert spoons, cups and pieces to grams. Grams are always given, because the nutrition is worked out from them. In addition, give the kitchen measure for any ingredient a cook would not weigh: spoons for sauces, pastes, oils, spices and other small amounts ("2 tbsp", "1 tsp"), and a count for things used whole ("4 eggs", "3 cloves", "2 spring onions"). Use tbsp and tsp, in halves or quarters where needed. Leave the measure as an empty string for ingredients that are weighed, such as meat, rice, vegetables by weight and anything the user gave in grams. Write the method as short imperative steps, five at most, one line each. Leave out cooking times. Give a temperature only when the cook has to set it on an appliance, such as preheating an oven or an air fryer. Never give internal or food-safety temperatures: say "until cooked through" instead. The note is one short sentence giving the reason the aim could not be met or the most important caveat, or an empty string if there is neither.
+List every ingredient, including cooking fat and sauces, with its raw weight in grams for the whole batch and the calories and grams of protein, carbs and fat of that whole amount. Carbs are as on a European label, so without fibre. An ingredient in an earlier recipe that has no carbs or fat yet gets them estimated. Convert spoons, cups and pieces to grams. Grams are always given, because the nutrition is worked out from them. In addition, give the kitchen measure for any ingredient a cook would not weigh: spoons for sauces, pastes, oils, spices and other small amounts ("2 tbsp", "1 tsp"), and a count for things used whole ("4 eggs", "3 cloves", "2 spring onions"). Use tbsp and tsp, in halves or quarters where needed. Leave the measure as an empty string for ingredients that are weighed, such as meat, rice, vegetables by weight and anything the user gave in grams. Write the method as short imperative steps, five at most, one line each. Leave out cooking times. Give a temperature only when the cook has to set it on an appliance, such as preheating an oven or an air fryer. Never give internal or food-safety temperatures: say "until cooked through" instead. The note is one short sentence giving the reason the aim could not be met or the most important caveat, or an empty string if there is neither.
 
 The remember field is for a lasting preference that the user's own words state: a food they never eat, equipment they have or lack, how long they will cook. "I don't eat mushrooms" is lasting; "no mushrooms" or "no egg" on its own is about this recipe only and leaves it empty. Leave it as an empty string also for anything already in their standing preferences, and whenever in doubt.
 
@@ -162,26 +172,39 @@ const oneDecimal = (value: number) => Math.round(value * 10) / 10;
 export function portionRecipe(recipe: Recipe): {
   portions: number;
   batch: PortionAim;
-  portion: PortionAim;
+  portion: PortionAim & CarbsAndFat;
   // Weights and nutrition only: a spoon measure for the batch does not divide meaningfully.
-  items: { name: string; grams: number; calories: number; protein_g: number }[];
+  items: {
+    name: string;
+    grams: number;
+    calories: number;
+    protein_g: number;
+    carbs_g?: number;
+    fat_g?: number;
+  }[];
 } {
   const portions = Math.min(MAX_PORTIONS, Math.max(1, Math.round(recipe.portions)));
   const sum = (key: "calories" | "protein_g") =>
     recipe.ingredients.reduce((total, item) => total + item[key], 0);
   const batch = { calories: sum("calories"), protein_g: sum("protein_g") };
+  const carbs = sumIfKnown(recipe.ingredients, "carbs_g");
+  const fat = sumIfKnown(recipe.ingredients, "fat_g");
   return {
     portions,
     batch,
     portion: {
       calories: Math.round(batch.calories / portions),
       protein_g: oneDecimal(batch.protein_g / portions),
+      carbs_g: carbs === null ? null : oneDecimal(carbs / portions),
+      fat_g: fat === null ? null : oneDecimal(fat / portions),
     },
     items: recipe.ingredients.map((item) => ({
       name: item.name,
       grams: oneDecimal(item.grams / portions),
       calories: Math.round(item.calories / portions),
       protein_g: oneDecimal(item.protein_g / portions),
+      ...(item.carbs_g === undefined ? {} : { carbs_g: oneDecimal(item.carbs_g / portions) }),
+      ...(item.fat_g === undefined ? {} : { fat_g: oneDecimal(item.fat_g / portions) }),
     })),
   };
 }
