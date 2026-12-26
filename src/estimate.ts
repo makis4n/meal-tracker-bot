@@ -40,7 +40,7 @@ export type MealEstimate = z.infer<typeof MealEstimateSchema>;
 
 const MAX_SOURCE_LENGTH = 300;
 // Further back, a date in a message is likelier misread than meant.
-const MAX_DAYS_AGO = 30;
+const MAX_DAYS_AGO = 366;
 
 /**
  * Check the model's `source` before it is stored or shown, since model text is untrusted.
@@ -105,8 +105,8 @@ export type FollowUp = z.infer<typeof FollowUpSchema>;
 const MealAnswerSchema = MealEstimateSchema.extend({
   items: z.array(ItemSchema),
   remember: z.string(),
-  // How many days before the message it was eaten, or -1 when the user does not say.
-  days_ago: z.number(),
+  // The day it was eaten, as YYYY-MM-DD, or "" when the user does not say.
+  eaten_on: z.string(),
 });
 const FollowUpAnswerSchema = FollowUpSchema.extend({ estimate: MealAnswerSchema });
 const RecipeAnswerSchema = RecipeSchema.extend({ remember: z.string() });
@@ -114,7 +114,7 @@ const RecipeChangeAnswerSchema = RecipeChangeSchema.extend({ remember: z.string(
 
 /** An answer, with the lasting fact the model found in the user's words, if it found one. */
 export type Remembering<T> = T & { remember?: string };
-/** A meal as answered: also with how many days ago it was eaten, if the user said so. */
+/** A meal as answered: also with how many days ago it was eaten, if the user named a day. */
 export type MealAnswer = Remembering<MealEstimate> & { days_ago?: number };
 /** A follow-up answer, whose estimate carries the lasting fact. */
 export type FollowUpAnswer = FollowUp & { estimate: MealAnswer };
@@ -126,11 +126,23 @@ function dropEmptyRemember<T extends { remember?: string }>(answer: T): T {
   return rest as T;
 }
 
-/** Leave out `days_ago` when the user did not say, or when it is not a number of days. */
-function dropUnsaidDay<T extends { days_ago?: number }>(answer: T): T {
-  const { days_ago, ...rest } = answer;
-  const isSaid = days_ago !== undefined && Number.isInteger(days_ago) && days_ago >= 0;
-  return isSaid && days_ago <= MAX_DAYS_AGO ? answer : (rest as T);
+/** When the message being handled was sent. */
+export interface SentAt {
+  /** In words, for the model: "Friday 18 December 2026 at 09:00". */
+  words: string;
+  /** The calendar date, YYYY-MM-DD. */
+  date: string;
+}
+
+/** Turn the date that the model read from the user's words into days before the message. */
+function readDay<T extends { eaten_on: string }>(
+  answer: T,
+  sentAt: SentAt | undefined,
+): Omit<T, "eaten_on"> & { days_ago?: number } {
+  const { eaten_on, ...rest } = answer;
+  if (!sentAt || !/^\d{4}-\d{2}-\d{2}$/.test(eaten_on)) return rest;
+  const days = Math.round((Date.parse(sentAt.date) - Date.parse(eaten_on)) / 86_400_000);
+  return days >= 0 && days <= MAX_DAYS_AGO ? { ...rest, days_ago: days } : rest;
 }
 
 /** The owner's standing notes that requests carry. An empty string means there is none. */
@@ -146,9 +158,9 @@ export interface Memory {
 export interface Estimator {
   /**
    * An estimator like this one whose requests carry these notes. `sentAt` is when the message
-   * being handled was sent, in words.
+   * being handled was sent; without it no day is read from the user's words.
    */
-  withMemory(memory: Memory, sentAt?: string): Estimator;
+  withMemory(memory: Memory, sentAt?: SentAt): Estimator;
   /** Read a note the owner wrote about their body into numbers. No other note is attached. */
   readBody(text: string): Promise<Body>;
   estimate(input: {
@@ -224,7 +236,7 @@ Give one item per distinct food, each with its weight in grams, calories and gra
 
 The remember field is for a lasting fact about how this person eats or cooks that their own words in this message state: a usual portion, a product they always use, the size of their plates or bowls, how they cook. Write it as one short plain sentence, for example "Rice portions are about 250 g cooked." Leave it as an empty string for anything that is only about this meal (what it was, or how much of it they ate this time), for anything already in the notes they have given, for anything inferred from a photo, and whenever in doubt.
 
-The days_ago field is for when the user's words say on which day they ate it: 1 for "yesterday" or "last night", 3 for "on Tuesday" in a message sent on a Friday, 0 for "today". Count from the day the message was sent. It is -1 when their words name no day, which is the usual case.
+The eaten_on field is the date they ate it, as YYYY-MM-DD, for when the user's words name a day, such as "yesterday", "last night", "on Tuesday" or "1 Jan". It is the latest such day that is not after the day the message was sent. It is an empty string when their words name no day, which is the usual case.
 
 Drinks that contain calories count. If there is no food or drink to log, set is_meal to false and leave the items empty. The user may write in English or Swedish; always answer in English.`;
 
@@ -341,7 +353,7 @@ export function createEstimator(opts: {
 function estimatorWith(
   opts: Parameters<typeof createEstimator>[0],
   memory: Memory,
-  sentAt = "",
+  sentAt?: SentAt,
 ): Estimator {
   const client = new Anthropic({ apiKey: opts.apiKey, maxRetries: 0, timeout: 35_000 });
   const effort = EFFORTS.find((e) => e === opts.effort) ?? "medium";
@@ -464,7 +476,7 @@ function estimatorWith(
     hasUserText: boolean,
     previousSource = "",
   ): Promise<z.infer<Schema>> {
-    const noted = withNote(withNote(content, FOOD_NOTE, memory.food), SENT_NOTE, sentAt);
+    const noted = withNote(withNote(content, FOOD_NOTE, memory.food), SENT_NOTE, sentAt?.words ?? "");
     const kept = new Set<string>();
     const previousSite = siteOf(previousSource);
     if (previousSite !== null) kept.add(previousSite);
@@ -511,9 +523,8 @@ function estimatorWith(
       }
       const wrote = text ? `What the user wrote about this meal: ${text}` : "Estimate this meal.";
       content.push({ type: "text", text: images.length > 1 ? `${ALBUM_NOTE}\n\n${wrote}` : wrote });
-      return dropUnsaidDay(
-        dropEmptyRemember(await mealRequest(MealAnswerSchema, content, Boolean(text))),
-      );
+      const answer = await mealRequest(MealAnswerSchema, content, Boolean(text));
+      return readDay(dropEmptyRemember(answer), sentAt);
     },
 
     async revise(previous, correction) {
@@ -525,11 +536,11 @@ ${JSON.stringify(previous)}
 
 The user's correction: ${correction}
 
-Return the full updated estimate, keeping unaffected items as they were. If they only say on which day it was eaten, return it unchanged with days_ago set. If the message is not a correction you can apply to this meal, set is_meal to false.`,
+Return the full updated estimate, keeping unaffected items as they were. If they only say on which day it was eaten, return it unchanged with eaten_on set. If the message is not a correction you can apply to this meal, set is_meal to false.`,
         },
       ];
       const answer = await mealRequest(MealAnswerSchema, content, true, previous.source);
-      return dropUnsaidDay(dropEmptyRemember(answer));
+      return readDay(dropEmptyRemember(answer), sentAt);
     },
 
     async interpret({ text, previous, minutesAgo, checked = false, day }) {
@@ -539,13 +550,13 @@ Return the full updated estimate, keeping unaffected items as they were. If they
           text: `The user ${checked ? "looked up the numbers of this meal, without logging it," : "logged this meal"} ${minutesAgo} minutes ago:
 ${JSON.stringify(previous)}
 
-${day ? `That meal was eaten on ${day}. If they now add more food from that day, set days_ago to that day.\n\n` : ""}They have now sent this message: ${text}
+${day ? `That meal was eaten on ${day}. If they now add more food from that day, set eaten_on to that day.\n\n` : ""}They have now sent this message: ${text}
 
 ${checked ? DECIDE_AFTER_CHECK : DECIDE_AFTER_MEAL}`,
         },
       ];
       const answer = await mealRequest(FollowUpAnswerSchema, content, true, previous.source);
-      return { ...answer, estimate: dropUnsaidDay(dropEmptyRemember(answer.estimate)) };
+      return { ...answer, estimate: readDay(dropEmptyRemember(answer.estimate), sentAt) };
     },
 
     async recipe({ request: wanted, aim }) {

@@ -28,6 +28,7 @@ import {
 } from "../src/recipe";
 import { addDays, formatClock, localDate, localHour, localMinutes, parseClock, describeInstant, mealDate } from "../src/time";
 import { weightTrend } from "../src/weight";
+import { nameDay, parseDay, splitDay } from "../src/day";
 import { sourceUrl } from "../src/estimate";
 import type { Suggestions } from "../src/suggest";
 import { at } from "./helpers";
@@ -854,5 +855,79 @@ describe("isOnlyGoal", () => {
 
   it.each(["protein shake, trying to gain", "lean beef", "31", "74 kg", ""])("is false for %j", (text) => {
     expect(isOnlyGoal(text)).toBe(false);
+  });
+});
+
+describe("parseDay", () => {
+  // A Monday.
+  const TODAY = "2026-12-21";
+
+  it.each([
+    ["today", "2026-12-21"],
+    ["Yesterday", "2026-12-20"],
+    ["igår", "2026-12-20"],
+    ["the day before yesterday", "2026-12-19"],
+    ["1 day ago", "2026-12-20"],
+    ["10 days ago", "2026-12-11"],
+    ["för 2 dagar sedan", null],
+    ["2 dagar sedan", "2026-12-19"],
+    ["monday", "2026-12-21"],
+    ["tue", "2026-12-15"],
+    ["on Thursday", "2026-12-17"],
+    ["last sunday", "2026-12-20"],
+    ["i torsdags", "2026-12-17"],
+    ["1 jan", "2026-01-01"],
+    ["1 January", "2026-01-01"],
+    ["1st of january", "2026-01-01"],
+    ["jan 1", "2026-01-01"],
+    ["january 1st, 2025", "2025-01-01"],
+    ["1 maj", "2026-05-01"],
+    ["3 okt", "2026-10-03"],
+    ["5 sept", "2026-09-05"],
+    ["21 dec", "2026-12-21"],
+    ["22 dec", "2025-12-22"],
+    ["24/12", "2025-12-24"],
+    ["2026-12-01", "2026-12-01"],
+    ["29 feb", "2024-02-29"],
+    ["tomorrow", null],
+    ["22 dec 2026", null],
+    ["2027-01-01", null],
+    ["31 feb", null],
+    ["0 jan", null],
+    ["32 dec", null],
+    ["1 ja", null],
+    ["jan", null],
+    ["1", null],
+    ["lunch", null],
+    ["", null],
+  ])("reads %j as %j", (text, date) => {
+    expect(parseDay(text, TODAY)).toBe(date);
+  });
+
+  it.each(["2026-12-20", "2026-01-01", "2025-12-22", "2025-12-21", "2024-02-29", "2023-05-01"])(
+    "reads back the name of %s",
+    (date) => {
+      expect(parseDay(nameDay(date, TODAY), TODAY)).toBe(date);
+    },
+  );
+
+  it("names a day without its year when that is the latest one", () => {
+    expect(nameDay("2026-01-01", TODAY)).toBe("1 jan");
+    expect(nameDay("2025-01-01", TODAY)).toBe("1 jan 2025");
+  });
+});
+
+describe("splitDay", () => {
+  it.each([
+    ["1 jan: mcspicy", { date: "2026-01-01", rest: "mcspicy" }],
+    ["Yesterday:  two eggs\nand toast", { date: "2026-12-20", rest: "two eggs\nand toast" }],
+    ["lunch: pizza", null],
+    ["pizza", null],
+    ["1 jan mcspicy", null],
+    ["1 jan:", null],
+    ["1/2 pizza", null],
+    ["12:30 lunch", null],
+  ])("splits %j", (text, result) => {
+    expect(splitDay(text, "2026-12-21")).toEqual(result);
   });
 });

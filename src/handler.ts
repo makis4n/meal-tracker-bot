@@ -12,6 +12,7 @@ import {
   isOnlyGoal,
   parseGoalNumbers,
 } from "./commands";
+import { nameDay, parseDay, splitDay } from "./day";
 import * as store from "./db";
 import {
   EstimateError,
@@ -106,7 +107,7 @@ const PHOTO_NOT_ADDED =
 const LOG_RECIPE_WINDOW_SECONDS = 12 * 60 * 60;
 const SAVE_TO_LOG =
   "Nothing is logged yet. To log a portion, reply to this with /save dinner, then send dinner. Send any other food on its own.";
-const FORGOT_ONE = 'Forgot something? Send it with the day: "yesterday: pizza".';
+const DAY_USAGE = "Usage: /day 1 jan. Also /day yesterday or /day thursday.";
 
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 const NOT_A_MEAL = "I couldn't find a meal in that. Send a photo or describe what you ate.";
@@ -124,8 +125,8 @@ const CHECK_REPLY_HINT =
 // How long the bot waits for the answer to its question about body details.
 const BODY_ANSWER_WINDOW_SECONDS = 10 * 60;
 const BODY_ASK = [
-  "In your next message, send your height, weight, age, sex, activity level and goal (lose, maintain or gain weight).",
-  "For example: 178 cm, 74 kg, 31, male, moderately active, losing weight",
+  "In your next message, send your height, weight, age, sex, activity level and goal (such as lose weight, get lean, build muscle, body recomp or maintain).",
+  "For example: 178 cm, 74 kg, 31, male, moderately active, get lean",
 ].join("\n");
 const BODY_READY = "Send /targets for suggested daily targets.";
 const NOTHING_TO_LOG = "Nothing to log. Describe what you ate, or /check a meal first.";
@@ -154,7 +155,7 @@ const GOAL_TOO_MANY = "Only calories and protein can have targets, for example /
 const SAVE_USAGE =
   "Usage: /save breakfast saves the last meal or recipe, or the one you reply to. Names are up to 40 characters, not just a number.";
 const UNDO_USAGE =
-  "Usage: /undo undoes the last correction, or removes the last meal. /undo 2 removes meal 2 in /today, /undo yesterday 2 in /yesterday.";
+  "Usage: /undo undoes the last correction, or removes the last meal. /undo 2 removes meal 2 in /today, /undo 1 jan 2 meal 2 in /day 1 jan.";
 const FORGET_USAGE = "Usage: /forget breakfast, or its number in /meals";
 const RECIPE_USAGE =
   'Usage: /recipe japanese curry 840g chicken breast. You can add "4 portions" or "600 kcal each".';
@@ -235,7 +236,10 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
         place: memory?.place ?? "",
         recipes: memory?.recipes ?? "",
       },
-      describeInstant(message.date, deps.config.timeZone),
+      {
+        words: describeInstant(message.date, deps.config.timeZone),
+        date: localDate(message.date, deps.config.timeZone),
+      },
     ),
   };
   if (isEdit) {
@@ -280,6 +284,12 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
     }
   } else if (message.text) {
     if (!message.reply_to_message) {
+      // "1 jan: mcspicy" says itself that it is a meal of its own, whatever came before it.
+      const dated = splitDay(message.text, localDate(message.date, deps.config.timeZone));
+      if (dated) {
+        await logForDay(dated.rest, message, deps);
+        return;
+      }
       // Right after a suggestion, a number on its own picks one of its options. At any other
       // time it means a saved meal, as below.
       if (
@@ -779,28 +789,18 @@ async function handleCommand(
       await telegram.sendMessage(chatId, helpText(isNew), { html: true });
       return;
     }
-    case "yesterday": {
-      const date = addDays(today, -1);
-      const text = formatDaySummary(
-        await store.mealsForDate(db, chatId, date),
-        await store.totalsForDate(db, chatId, date),
-        await store.getTargets(db, chatId),
-        "Yesterday",
-      );
-      // Until four in the morning, "yesterday" in a message is the day that is still running.
-      const meansThisDay = today === localDate(message.date, config.timeZone);
-      await send(meansThisDay ? `${text}\n${FORGOT_ONE}` : text);
+    case "today":
+      await send(await daySummary(today, message, deps));
+      return;
+    case "day": {
+      const date = typedDay(afterCommand(message.text ?? ""), message, deps);
+      if (date === null) {
+        await send(DAY_USAGE);
+        return;
+      }
+      await send(await daySummary(date, message, deps));
       return;
     }
-    case "today":
-      await send(
-        formatDaySummary(
-          await store.mealsForDate(db, chatId, today),
-          await store.totalsForDate(db, chatId, today),
-          await store.getTargets(db, chatId),
-        ),
-      );
-      return;
     case "week": {
       const from = addDays(today, -6);
       const rows = await store.totalsByDate(db, chatId, from, today);
@@ -845,40 +845,30 @@ async function handleCommand(
     case "undo": {
       const removedLine = (meal: store.MealRow) =>
         `Removed: ${meal.description} (${formatMacros(meal)}).`;
-      const isYesterday = command.args[0]?.toLowerCase() === "yesterday";
-      const [arg, ...rest] = isYesterday ? command.args.slice(1) : command.args;
-      if (isYesterday && arg === undefined) {
-        await send(UNDO_USAGE);
-        return;
-      }
-      const day = isYesterday ? addDays(today, -1) : today;
-      if (arg === undefined && (await undoLastCorrection(message, deps))) return;
-      if (arg !== undefined) {
-        // A number is a place in today's /today list.
-        const place = rest.length === 0 ? parseMealNumber(arg) : null;
-        if (place === null) {
+      if (command.args.length > 0) {
+        // The last number is a place in the list of the day before it, or of today.
+        const place = parseMealNumber(command.args.at(-1) ?? "");
+        const named = command.args.slice(0, -1).join(" ");
+        const date = named ? typedDay(named, message, deps) : today;
+        if (place === null || date === null) {
           await send(UNDO_USAGE);
           return;
         }
-        const meal = (await store.mealsForDate(db, chatId, day))[place - 1];
+        const meal = (await store.mealsForDate(db, chatId, date))[place - 1];
         if (!meal) {
-          const name = isYesterday ? "yesterday" : "today";
-          await send(`No meal number ${place} ${name}. Send /${name} for the list.`);
+          await send(
+            date === today
+              ? `No meal number ${place} today. Send /today for the list.`
+              : `No meal number ${place} on ${dayLabel(date, today)}. Send /day ${nameDay(date, localDate(message.date, config.timeZone))} for the list.`,
+          );
           return;
         }
         await store.deleteMeal(db, meal.id);
         // The rest of the list is shown, because the meals after this one have moved up.
-        await send(
-          `${removedLine(meal)}\n\n` +
-            formatDaySummary(
-              await store.mealsForDate(db, chatId, day),
-              await store.totalsForDate(db, chatId, day),
-              await store.getTargets(db, chatId),
-              isYesterday ? "Yesterday" : "Today",
-            ),
-        );
+        await send(`${removedLine(meal)}\n\n${await daySummary(date, message, deps)}`);
         return;
       }
+      if (await undoLastCorrection(message, deps)) return;
       const removed = await store.deleteLatestMeal(db, chatId);
       if (!removed) {
         await send("Nothing to undo.");
@@ -1665,7 +1655,7 @@ async function logSaved(
   message: TelegramMessage,
   deps: Deps,
 ): Promise<void> {
-  const date = mealDate(message.date, deps.config.timeZone);
+  const date = eatenOn(undefined, message, deps);
   // Named one by one, because a saved meal has other columns too.
   const values: store.MealUpdate = {
     description: meal.description,
@@ -1708,7 +1698,7 @@ async function logFollowUp(
       minutesAgo: Math.round((message.date - recent.logged_at) / 60),
       ...(recent.local_date === mealDate(message.date, deps.config.timeZone)
         ? {}
-        : { day: formatDateLabel(recent.local_date) }),
+        : { day: dayLabel(recent.local_date, mealDate(message.date, deps.config.timeZone)) }),
     }),
   );
   if (!result) return;
@@ -2064,9 +2054,38 @@ async function tryEstimate<T>(
 /** The day a meal counts towards: the one the owner named, or the day the message was sent. */
 function eatenOn(daysAgo: number | undefined, message: TelegramMessage, deps: Deps): string {
   const { timeZone } = deps.config;
-  // "Yesterday", said half an hour after midnight, is counted from the calendar.
-  if (daysAgo) return addDays(localDate(message.date, timeZone), -daysAgo);
-  return mealDate(message.date, timeZone);
+  const calendarDay = localDate(message.date, timeZone);
+  // "1 jan: mcspicy" is read here and not by the model.
+  const named = namedDay(message, deps);
+  // "Yesterday", said half an hour after midnight, is counted from the calendar. "Today" is the
+  // day that is still running.
+  const date = named ?? addDays(calendarDay, -(daysAgo ?? 0));
+  return date === calendarDay ? mealDate(message.date, timeZone) : date;
+}
+
+/** The day typed after a command, counted like the day of a meal, or null if it is not one. */
+function typedDay(text: string, message: TelegramMessage, deps: Deps): string | null {
+  const { timeZone } = deps.config;
+  const calendarDay = localDate(message.date, timeZone);
+  const date = parseDay(text, calendarDay);
+  return date === calendarDay ? mealDate(message.date, timeZone) : date;
+}
+
+/** The day that a message starts with, as in "1 jan: mcspicy", or null. */
+function namedDay({ text, caption, date }: TelegramMessage, deps: Deps): string | null {
+  return splitDay(text ?? caption ?? "", localDate(date, deps.config.timeZone))?.date ?? null;
+}
+
+/** Log a saved meal, or a meal described in words, whose message starts with its day. */
+async function logForDay(name: string, message: TelegramMessage, deps: Deps): Promise<void> {
+  const key = normaliseMealName(name);
+  const number = parseMealNumber(name);
+  const saved =
+    number === null
+      ? key && (await store.getSavedMeal(deps.db, message.chat.id, key))
+      : await store.getSavedMealByNumber(deps.db, message.chat.id, number);
+  if (saved) await logSaved(saved, message, deps);
+  else await logText(message.text ?? "", message, deps);
 }
 
 async function logMeal(
@@ -2149,7 +2168,8 @@ function correctedDay(
   message: TelegramMessage,
   deps: Deps,
 ): string {
-  if (daysAgo) return eatenOn(daysAgo, message, deps);
+  // An edited message may start with its day.
+  if (daysAgo || namedDay(message, deps)) return eatenOn(daysAgo, message, deps);
   // "No, that was today" is about a meal sent today that was filed under another day. Of an
   // older meal, "today" is likelier said by habit.
   const today = mealDate(message.date, deps.config.timeZone);
@@ -2185,7 +2205,7 @@ async function replyWithEstimate(
     totals: await store.totalsForDate(deps.db, chatId, date),
     targets: await store.getTargets(deps.db, chatId),
     updated,
-    otherDay: date === today || updated ? null : formatDateLabel(date),
+    otherDay: date === today || updated ? null : dayLabel(date, today),
   });
   const sent = await reply(message, text, deps);
   await store.linkMessage(deps.db, chatId, sent.message_id, mealId);
@@ -2229,7 +2249,24 @@ function recipeValues(recipe: store.RecipeRow): store.SavedValues {
 }
 
 function dayLabel(date: string, today: string): string {
-  return date === today ? "Today" : formatDateLabel(date);
+  if (date === today) return "Today";
+  const label = formatDateLabel(date);
+  // "1 jan" may be of last year.
+  return date.slice(0, 4) === today.slice(0, 4) ? label : `${label} ${date.slice(0, 4)}`;
+}
+
+/** The meals and totals of a day, with how to change it unless it is today. */
+async function daySummary(date: string, message: TelegramMessage, deps: Deps): Promise<string> {
+  const { db, config } = deps;
+  const chatId = message.chat.id;
+  const today = mealDate(message.date, config.timeZone);
+  return formatDaySummary(
+    await store.mealsForDate(db, chatId, date),
+    await store.totalsForDate(db, chatId, date),
+    await store.getTargets(db, chatId),
+    dayLabel(date, today),
+    date === today ? undefined : nameDay(date, localDate(message.date, config.timeZone)),
+  );
 }
 
 function reply(message: TelegramMessage, text: string, deps: Deps) {

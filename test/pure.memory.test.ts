@@ -141,6 +141,8 @@ describe("suggestTargets", () => {
     ["female, moderate", { sex: "female" }, 2500, 130, 2500],
     ["losing", { goal: "lose" }, 2200, 160, 2750],
     ["gaining", { goal: "gain" }, 3050, 145, 2750],
+    ["getting lean", { goal: "lean" }, 2350, 175, 2750],
+    ["recomposition", { goal: "recomp" }, 2600, 175, 2750],
   ])("works out %s", (_label, fields, calories, protein_g, maintenance) => {
     expect(suggestTargets(body(fields), null).suggestion).toMatchObject({
       calories,
@@ -159,7 +161,7 @@ describe("suggestTargets", () => {
     [{ age: 0 }, "age"],
     [{ sex: "unknown" }, "sex"],
     [{ activity: "unknown" }, "activity level"],
-    [{ goal: "unknown" }, "goal (lose, maintain or gain weight)"],
+    [{ goal: "unknown" }, "goal (such as lose weight, get lean, build muscle, body recomp or maintain)"],
   ])("names %j as %s", (fields, name) => {
     expect(suggestTargets(body(fields), null)).toEqual({ suggestion: null, missing: [name] });
   });

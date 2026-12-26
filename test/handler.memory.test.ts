@@ -19,8 +19,8 @@ const UNREADABLE = "I couldn't read that into numbers just now. /targets will tr
 const WEIGHT_USAGE = "Usage: /weight 74.2";
 const NO_WEIGHT = "No weight logged. /weight 74.2 logs one.";
 const NO_BODY = [
-  "In your next message, send your height, weight, age, sex, activity level and goal (lose, maintain or gain weight).",
-  "For example: 178 cm, 74 kg, 31, male, moderately active, losing weight",
+  "In your next message, send your height, weight, age, sex, activity level and goal (such as lose weight, get lean, build muscle, body recomp or maintain).",
+  "For example: 178 cm, 74 kg, 31, male, moderately active, get lean",
 ].join("\n");
 const READY = "Send /targets for suggested daily targets.";
 const NEXT = "Send that as your next message.";

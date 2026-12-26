@@ -151,7 +151,7 @@ describe("/goal", () => {
 });
 
 describe("/undo with a number from /today", () => {
-  const USAGE = "Usage: /undo undoes the last correction, or removes the last meal. /undo 2 removes meal 2 in /today, /undo yesterday 2 in /yesterday.";
+  const USAGE = "Usage: /undo undoes the last correction, or removes the last meal. /undo 2 removes meal 2 in /today, /undo 1 jan 2 meal 2 in /day 1 jan.";
 
   /** Breakfast, lunch and dinner today, logged in that order. */
   async function threeMeals() {

@@ -351,19 +351,22 @@ export function formatRecipeChangeReply(input: {
 }
 
 /**
- * A day's meals and totals, used by /today, /yesterday and the evening summary.
+ * A day's meals and totals, used by /today, /day and the evening summary.
  *
  * @param meals The day's meals in order.
  * @param totals The day's totals.
  * @param targets Daily targets, or null.
- * @param day Which day it is.
+ * @param label "Today" or the day's date label.
+ * @param name The day as it can be typed, such as "1 jan", to say how to change it. Left out for
+ *   today.
  * @returns The message text.
  */
 export function formatDaySummary(
   meals: NamedMeal[],
   totals: SummedMacros,
   targets: Targets | null,
-  day: "Today" | "Yesterday" = "Today",
+  label = "Today",
+  name?: string,
 ): string {
   // Numbered, so that /undo can name a meal by its place in this list.
   const lines = meals.map(
@@ -371,10 +374,11 @@ export function formatDaySummary(
       `${index + 1}. ${meal.description}: ${listMacros(meal)}`,
   );
   return [
-    ...(lines.length > 0 ? lines : [`Nothing logged ${day.toLowerCase()}.`]),
+    ...(lines.length > 0 ? lines : [label === "Today" ? "Nothing logged today." : `Nothing logged on ${label}.`]),
     "",
-    formatTotalsLine(day, totals, targets),
-    ...(day === "Yesterday" && lines.length > 0 ? ["/undo yesterday 1 removes number 1."] : []),
+    formatTotalsLine(label, totals, targets),
+    ...(name && lines.length > 0 ? [`/undo ${name} 1 removes number 1.`] : []),
+    ...(name ? [`Forgot something? Send "${name}: pizza".`] : []),
   ].join("\n");
 }
 
@@ -616,6 +620,8 @@ export function formatWeightLogged(
 
 const GOAL_WORDS = {
   lose: "losing weight",
+  lean: "getting lean",
+  recomp: "body recomposition",
   maintain: "maintaining your weight",
   gain: "gaining weight",
 };
@@ -654,18 +660,18 @@ export function helpText(isNew = false): string {
     ...(isNew ? ["New here? Send /targets first to get your daily targets.", ""] : []),
     "<b>Log a meal</b>",
     "Send a photo or describe it, ideally with weights.",
-    "Forgot one? Name the day, like yesterday: pizza",
+    "Forgot one? Name the day, like 1 jan: mcspicy",
     "Name a restaurant or brand and I'll look it up.",
     "Wrong? Send the correction as your next message.",
     "/undo - undo the last correction or meal",
-    "/undo 2 - remove meal 2 in /today",
+    "/undo 2, or /undo 1 jan 2 - remove meal 2",
     "",
     "<b>Before you eat</b>",
     "/check mcspicy meal - see the numbers first",
     "/suggest mcdonalds - what to order",
     "",
     "<b>Progress</b>",
-    "/today - meals and totals. Also /yesterday",
+    "/today - meals and totals. /day 1 jan for others",
     "/week - the last 7 days",
     "/export - your meals as spreadsheet files",
     "/weight 74.2 - log your weight",

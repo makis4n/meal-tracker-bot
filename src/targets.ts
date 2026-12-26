@@ -22,11 +22,25 @@ const ACTIVITY_FACTORS: Record<Activity, number> = {
   moderate: 1.55,
   very: 1.725,
 };
-const CALORIE_FACTORS: Record<Goal, number> = { lose: 0.8, maintain: 1, gain: 1.1 };
-const PROTEIN_PER_KG: Record<Goal, number> = { lose: 2, maintain: 1.6, gain: 1.8 };
+// Getting lean is slower than losing weight, with more protein, so that muscle is kept.
+const CALORIE_FACTORS: Record<Goal, number> = {
+  lose: 0.8,
+  lean: 0.85,
+  recomp: 0.95,
+  maintain: 1,
+  gain: 1.1,
+};
+const PROTEIN_PER_KG: Record<Goal, number> = {
+  lose: 2,
+  lean: 2.2,
+  recomp: 2.2,
+  maintain: 1.6,
+  gain: 1.8,
+};
 
-/** What is missing when the note does not say what the person wants for their weight. */
-export const MISSING_GOAL = "goal (lose, maintain or gain weight)";
+/** What is missing when the note does not say what the person wants for their weight or shape. */
+export const MISSING_GOAL =
+  "goal (such as lose weight, get lean, build muscle, body recomp or maintain)";
 
 const nearest = (value: number, step: number) => Math.round(value / step) * step;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -36,9 +50,9 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
  *
  * Resting energy is Mifflin-St Jeor: 10 × kg + 6.25 × cm − 5 × age, plus 5 for male or minus
  * 161 for female. Maintenance is that times an activity factor: sedentary 1.2, light 1.375,
- * moderate 1.55, very 1.725. Calories are maintenance × 0.8 to lose, × 1 to maintain and
- * × 1.1 to gain. Protein is grams per kg of body weight: 2 to lose, 1.6 to maintain, 1.8 to
- * gain. Calories and maintenance are rounded to the nearest 50, protein to the nearest 5.
+ * moderate 1.55, very 1.725. Calories are maintenance × 0.8 to lose weight, × 0.85 to get lean,
+ * × 0.95 for recomposition, × 1 to maintain and × 1.1 to gain. Protein is grams per kg of body
+ * weight: 2 to lose, 2.2 to get lean or recompose, 1.6 to maintain, 1.8 to gain. Calories and maintenance are rounded to the nearest 50, protein to the nearest 5.
  * The suggested calories are kept within 500-10000 and protein within 10-500.
  *
  * @param body The numbers from the body note.

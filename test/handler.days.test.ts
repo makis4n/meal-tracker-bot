@@ -121,66 +121,176 @@ describe("a meal of another day", () => {
   });
 });
 
-describe("/yesterday", () => {
+describe("a message that starts with its day", () => {
+  it.each([
+    ["1 dec: mcspicy", "2026-12-01", "Logged for Tue 1 Dec."],
+    ["yesterday: mcspicy", "2026-12-20", "Logged for Sun 20 Dec."],
+    ["Thursday: mcspicy", "2026-12-17", "Logged for Thu 17 Dec."],
+    // The latest 1 January and 31 December that have been.
+    ["1 jan: mcspicy", "2026-01-01", "Logged for Thu 1 Jan."],
+    ["31 dec: mcspicy", "2025-12-31", "Logged for Wed 31 Dec 2025."],
+  ])("is logged for that day whatever the model says: %s", async (text, date, line) => {
+    const bot = createBot();
+    bot.estimator.willReturn(pizza(3));
+
+    await bot.send({ text });
+
+    expect(await dates()).toEqual([date]);
+    expect(bot.telegram.lastText.split("\n")[0]).toBe(line);
+  });
+
+  it("is a new meal also right after another one, or after a check", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(estimateOf("Lunch", 500, 30), pizza(), estimateOf("Burger", 650, 45), pizza());
+    await bot.send({ photo });
+    await bot.send({ text: "1 dec: pizza", date: NOON + 60 });
+    await bot.send({ text: "/check burger", date: NOON + 120 });
+    await bot.send({ text: "2 dec: pizza", date: NOON + 180 });
+
+    expect(bot.estimator.interpretations).toEqual([]);
+    expect(await dates()).toEqual(["2026-12-21", "2026-12-01", "2026-12-02"]);
+  });
+
+  it("logs a saved meal for that day, by name or number, without the model", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(estimateOf("Whey shake", 120, 24));
+    await bot.send({ photo });
+    await bot.send({ text: "/save shake" });
+
+    await bot.send({ text: "1 dec: Shake" });
+    await bot.send({ text: "2 dec: 1" });
+
+    expect(bot.estimator.estimates).toHaveLength(1);
+    expect(await dates()).toEqual(["2026-12-21", "2026-12-01", "2026-12-02"]);
+  });
+
+  it("works in the caption of a photo", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(pizza());
+
+    await bot.send({ photo, caption: "1 dec: dinner" });
+
+    expect(await dates()).toEqual(["2026-12-01"]);
+  });
+
+  it("moves the meal when the day in it is edited", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(pizza(), pizza());
+    await bot.send({ text: "1 dec: pizza" });
+
+    await handleUpdate(
+      {
+        update_id: 9999,
+        edited_message: {
+          message_id: 1,
+          from: { id: OWNER },
+          chat: { id: OWNER, type: "private" },
+          date: NOON,
+          edit_date: NOON + 60,
+          text: "2 dec: pizza",
+        },
+      },
+      bot.deps,
+    );
+
+    expect(await dates()).toEqual(["2026-12-02"]);
+  });
+
+  it("is ordinary text when it does not start with a day", async () => {
+    const bot = createBot();
+    bot.estimator.willReturn(pizza());
+
+    await bot.send({ text: "lunch: pizza" });
+
+    expect(await dates()).toEqual(["2026-12-21"]);
+  });
+});
+
+describe("/day", () => {
   async function withTwoDays() {
     const bot = createBot();
     bot.estimator.willReturn(estimateOf("Eggs", 300, 20), pizza(), estimateOf("Lunch", 500, 30));
-    await bot.send({ photo, date: NOON - DAY });
-    await bot.send({ photo, date: NOON - DAY + HOUR });
+    await bot.send({ photo, date: NOON - 2 * DAY });
+    await bot.send({ photo, date: NOON - 2 * DAY + HOUR });
     await bot.send({ photo });
     return bot;
   }
 
-  it("lists the meals and totals of the day before", async () => {
-    const bot = await withTwoDays();
+  it.each(["19 dec", "saturday", "2 days ago", "Dec 19", "19/12", "2026-12-19", "lördag"])(
+    "lists the meals and totals of %s",
+    async (day) => {
+      const bot = await withTwoDays();
 
-    await bot.send({ text: "/yesterday" });
+      await bot.send({ text: `/day ${day}` });
+
+      expect(bot.telegram.lastText).toBe(
+        [
+          "1. Eggs: 300 kcal, 20 g protein",
+          "2. Pizza: 1,100 kcal, 45 g protein",
+          "",
+          "Sat 19 Dec: 1,400 kcal · 65 g protein",
+          "/undo 19 dec 1 removes number 1.",
+          'Forgot something? Send "19 dec: pizza".',
+        ].join("\n"),
+      );
+    },
+  );
+
+  it("says so when nothing was logged, and names the year of an older day", async () => {
+    const bot = createBot();
+
+    await bot.send({ text: "/day 24 dec" });
 
     expect(bot.telegram.lastText).toBe(
-      [
-        "1. Eggs: 300 kcal, 20 g protein",
-        "2. Pizza: 1,100 kcal, 45 g protein",
-        "",
-        "Yesterday: 1,400 kcal · 65 g protein",
-        "/undo yesterday 1 removes number 1.",
-        'Forgot something? Send it with the day: "yesterday: pizza".',
-      ].join("\n"),
+      'Nothing logged on Wed 24 Dec 2025.\n\nWed 24 Dec 2025: 0 kcal · 0 g protein · 0 g carbs · 0 g fat\nForgot something? Send "24 dec: pizza".',
     );
   });
 
-  it("says so when nothing was logged", async () => {
-    const bot = createBot();
+  it("shows today like /today", async () => {
+    const bot = await withTwoDays();
+    await bot.send({ text: "/today" });
+    const today = bot.telegram.lastText;
 
-    await bot.send({ text: "/yesterday" });
+    await bot.send({ text: "/day today" });
 
-    expect(bot.telegram.lastText).toBe(
-      'Nothing logged yesterday.\n\nYesterday: 0 kcal · 0 g protein · 0 g carbs · 0 g fat\nForgot something? Send it with the day: "yesterday: pizza".',
-    );
+    expect(bot.telegram.lastText).toBe(today);
   });
 
-  it("gives no tip after midnight, when yesterday in a message is another day", async () => {
-    const bot = createBot();
-
-    await bot.send({ text: "/yesterday", date: at("2026-12-22T00:30:00Z") });
-
-    expect(bot.telegram.lastText).toContain("Nothing logged yesterday.");
-    expect(bot.telegram.lastText).not.toContain("Forgot something?");
-  });
-
-  it("has its meals removed by /undo yesterday and a number", async () => {
+  it("takes yesterday after midnight for the day that is still running, as a message does", async () => {
     const bot = await withTwoDays();
 
-    await bot.send({ text: "/undo yesterday 1" });
+    await bot.send({ text: "/day yesterday", date: at("2026-12-22T00:30:00Z") });
+
+    expect(bot.telegram.lastText).toContain("Today: 500 kcal");
+  });
+
+  it.each(["", " tomorrow", " 31 feb", " 1 jan 2030", " pizza"])("explains itself on '/day%s'", async (args) => {
+    const bot = createBot();
+
+    await bot.send({ text: `/day${args}` });
+
+    expect(bot.telegram.lastText).toBe("Usage: /day 1 jan. Also /day yesterday or /day thursday.");
+  });
+
+  it("has its meals removed by /undo with the day and a number", async () => {
+    const bot = await withTwoDays();
+
+    await bot.send({ text: "/undo 19 dec 1" });
 
     expect(bot.telegram.lastText).toContain("Removed: Eggs");
     expect(bot.telegram.lastText).toContain("1. Pizza: 1,100 kcal, 45 g protein");
     expect((await meals()).map((m) => m.description)).toEqual(["Pizza", "Lunch"]);
 
-    await bot.send({ text: "/undo yesterday 5" });
-    expect(bot.telegram.lastText).toBe("No meal number 5 yesterday. Send /yesterday for the list.");
-    await bot.send({ text: "/undo yesterday" });
-    expect(bot.telegram.lastText).toMatch(/^Usage: \/undo/);
+    await bot.send({ text: "/undo saturday 5" });
+    expect(bot.telegram.lastText).toBe("No meal number 5 on Sat 19 Dec. Send /day 19 dec for the list.");
+    for (const text of ["/undo 19 dec", "/undo saturday", "/undo dec 1", "/undo 31 feb 1", "/undo tomorrow 1"]) {
+      await bot.send({ text });
+      expect(bot.telegram.lastText).toMatch(/^Usage: \/undo/);
+    }
     expect(await meals()).toHaveLength(2);
+
+    await bot.send({ text: "/undo saturday 1" });
+    expect((await meals()).map((m) => m.description)).toEqual(["Lunch"]);
   });
 });
 
@@ -401,19 +511,19 @@ describe("getting started", () => {
       sex: "male" as const,
       activity: "moderate" as const,
     };
-    bot.estimator.willReadBody({ ...body, goal: "unknown" }, { ...body, goal: "lose" });
+    bot.estimator.willReadBody({ ...body, goal: "unknown" }, { ...body, goal: "lean" });
 
     await bot.send({ text: "/memory body 180 cm, 82 kg, 29, male, lift 4x a week" });
-    expect(bot.telegram.lastText).toContain("I still need: goal (lose, maintain or gain weight).");
+    expect(bot.telegram.lastText).toContain("I still need: goal (such as lose weight, get lean, build muscle, body recomp or maintain).");
     await bot.send({ text: "get lean" });
     await bot.send({ text: "/targets" });
 
-    expect(bot.telegram.lastText).toContain("Suggested for losing weight: 2,250 kcal");
+    expect(bot.telegram.lastText).toContain("Suggested for getting lean: 2,400 kcal and 180 g protein");
   });
 
   it.each([
-    ["the weight was logged instead", { weight_kg: 0 }, "goal (lose"],
-    ["the age is asked for too", { age: 0 }, "age, goal (lose"],
+    ["the weight was logged instead", { weight_kg: 0 }, "goal (such"],
+    ["the age is asked for too", { age: 0 }, "age, goal (such"],
   ])("takes a goal alone as an answer when %s", async (_label, fields, asked) => {
     const bot = createBot();
     const body = {
@@ -439,7 +549,7 @@ describe("getting started", () => {
 });
 
 describe("what the model is told and asked about days", () => {
-  const ask = async (days_ago: number, run: (e: ReturnType<typeof createEstimator>) => Promise<unknown>, value?: object) => {
+  const ask = async (eaten_on: string, run: (e: ReturnType<typeof createEstimator>) => Promise<unknown>, value?: object) => {
     const calls = stubFetch((url) =>
       url.startsWith("https://api.anthropic.com/v1/messages")
         ? Response.json({
@@ -450,7 +560,7 @@ describe("what the model is told and asked about days", () => {
             content: [
               {
                 type: "text",
-                text: JSON.stringify(value ?? withRemember({ ...estimateOf("Pizza", 1100, 45, 120, 48), days_ago })),
+                text: JSON.stringify(value ?? withRemember({ ...estimateOf("Pizza", 1100, 45, 120, 48), eaten_on })),
               },
             ],
             stop_reason: "end_turn",
@@ -464,10 +574,11 @@ describe("what the model is told and asked about days", () => {
     return { result, text: messages[0]!.content.at(-1)!.text };
   };
   const NOTES = { food: "", place: "", recipes: "" };
+  const SENT = { words: "Friday 18 December 2026 at 09:00", date: "2026-12-18" };
 
   it("says when the message was sent, last", async () => {
-    const { text } = await ask(-1, (e) =>
-      e.withMemory(NOTES, "Friday 18 December 2026 at 09:00").estimate({ text: "pizza" }),
+    const { text } = await ask("", (e) =>
+      e.withMemory(NOTES, SENT).estimate({ text: "pizza" }),
     );
 
     expect(text).toBe(
@@ -476,22 +587,26 @@ describe("what the model is told and asked about days", () => {
   });
 
   it.each([
-    [0, 0],
-    [1, 1],
-    [30, 30],
-    [-1, undefined],
-    [31, undefined],
-    [1.5, undefined],
-  ])("reads days_ago %d as %s", async (given, kept) => {
-    const { result } = await ask(given, (e) => e.estimate({ text: "pizza" }));
+    ["2026-12-18", 0],
+    ["2026-12-17", 1],
+    ["2026-01-01", 351],
+    ["2025-12-18", 365],
+    ["", undefined],
+    ["2026-12-19", undefined],
+    ["2020-01-01", undefined],
+    ["yesterday", undefined],
+    ["2026-13-45", undefined],
+  ])("reads the date %j as %s days ago", async (given, kept) => {
+    const { result } = await ask(given, (e) => e.withMemory(NOTES, SENT).estimate({ text: "pizza" }));
 
     expect((result as { days_ago?: number }).days_ago).toBe(kept);
+    expect(result).not.toHaveProperty("eaten_on");
   });
 
   it("says that a checked meal was not logged", async () => {
     const previous = estimateOf("Burger", 650, 45);
     const { text } = await ask(
-      -1,
+      "",
       (e) => e.interpret({ text: "no fries", previous, minutesAgo: 2, checked: true }),
       withRemember({ target: "new_meal", estimate: { ...estimateOf("Burger", 450, 40, 40, 20) } }),
     );

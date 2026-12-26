@@ -97,7 +97,7 @@ export function parseGoalNumbers(text: string): number[] | null {
 }
 
 const GOAL_WORDS = new Set(
-  "i i'm im want to trying my goal is a some lose losing loss gain gaining maintain maintaining weight fat muscle get getting be lean leaner cut cutting bulk bulking build building and stay the same jag vill gå ner upp i vikt".split(
+  "i i'm im want to trying my goal is a some lose losing loss gain gaining maintain maintaining weight fat muscle get getting be lean leaner cut cutting bulk bulking build building recomp recomposition body shredded ripped toned while keep keeping mass and stay the same jag vill gå ner upp i vikt".split(
     " ",
   ),
 );

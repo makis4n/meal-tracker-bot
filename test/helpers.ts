@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import type { Body } from "../src/body";
 import type { MealRow, SavedMealRow } from "../src/db";
-import type { Estimator, MealEstimate, Memory } from "../src/estimate";
+import type { Estimator, MealEstimate, Memory, SentAt } from "../src/estimate";
 import { handleUpdate, type Deps } from "../src/handler";
 import type { AfterRecipeKind, Recipe } from "../src/recipe";
 import type { Suggestions } from "../src/suggest";
@@ -101,9 +101,9 @@ export class FakeEstimator implements Estimator {
   /** When each message was sent, as told to the model. */
   sentAts: (string | undefined)[] = [];
 
-  withMemory(memory: Memory, sentAt?: string) {
+  withMemory(memory: Memory, sentAt?: SentAt) {
     this.memories.push(memory);
-    this.sentAts.push(sentAt);
+    this.sentAts.push(sentAt?.words);
     return this;
   }
 
@@ -228,16 +228,16 @@ export class FakeEstimator implements Estimator {
 }
 
 /**
- * A stubbed API answer with the `remember` and `days_ago` that the formats require, as when
+ * A stubbed API answer with the `remember` and `eaten_on` that the formats require, as when
  * there is nothing to remember and no day was named. A follow-up answer carries it in its estimate.
  */
 export function withRemember(value: object) {
   return {
     remember: "",
-    days_ago: -1,
+    eaten_on: "",
     ...value,
     ...("estimate" in value
-      ? { estimate: { remember: "", days_ago: -1, ...(value.estimate as object) } }
+      ? { estimate: { remember: "", eaten_on: "", ...(value.estimate as object) } }
       : {}),
   };
 }

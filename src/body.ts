@@ -7,7 +7,7 @@ export const BodySchema = z.object({
   age: z.number(),
   sex: z.enum(["male", "female", "unknown"]),
   activity: z.enum(["sedentary", "light", "moderate", "very", "unknown"]),
-  goal: z.enum(["lose", "maintain", "gain", "unknown"]),
+  goal: z.enum(["lose", "lean", "recomp", "maintain", "gain", "unknown"]),
 });
 
 export type Body = z.infer<typeof BodySchema>;
@@ -34,6 +34,6 @@ export const BODY_SYSTEM_PROMPT = `You read a short note a person wrote about th
 
 Give height in centimetres and weight in kilograms, converting from other units such as feet and inches, pounds or stone. Age is in years. Use 0 for a number, or unknown for a choice, for anything the note does not state. Never guess. If the note gives a detail more than once, the later one counts.
 
-Activity is sedentary for mostly sitting, light for light exercise one to three days a week, moderate for exercise three to five days a week, and very for exercise six or more days a week or a physical job. The goal is lose, maintain or gain, as far as the note says what they want for their weight or shape: losing fat, cutting or getting lean is lose, bulking or building muscle is gain, and body recomposition is maintain.
+Activity is sedentary for mostly sitting, light for light exercise one to three days a week, moderate for exercise three to five days a week, and very for exercise six or more days a week or a physical job. The goal is what the note says they want for their weight or shape: lose for losing weight or fat, lean for getting lean, cutting or losing fat while keeping muscle, gain for bulking, building muscle or gaining weight, recomp for losing fat and building muscle at the same time, and maintain for staying as they are.
 
 The note may be written in English or Swedish.`;

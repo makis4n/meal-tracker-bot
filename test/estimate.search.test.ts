@@ -487,7 +487,7 @@ describe("what is remembered after a search", () => {
   const fact = "Always orders the large fries.";
   const answerWith = (remember: string) => ({
     type: "text",
-    text: JSON.stringify({ ...meal, remember, days_ago: -1 }),
+    text: JSON.stringify({ ...meal, remember, eaten_on: "" }),
   });
 
   it("is nothing, since text from the web was in front of the model", async () => {
@@ -509,7 +509,7 @@ describe("what is remembered after a search", () => {
             type: "text",
             text: JSON.stringify({
               target: "new_meal",
-              estimate: { ...meal, remember: fact, days_ago: -1 },
+              estimate: { ...meal, remember: fact, eaten_on: "" },
             }),
           },
         ],
