@@ -173,7 +173,9 @@ export interface Estimator {
     ingredients: string[];
     /** Swaps the bot has just offered for a removed ingredient, or none. */
     offered: string[];
-    /** What was logged or checked after the recipe, if anything. */
+    /** How long ago the recipe was given. */
+    minutesAgo: number;
+    /** What was logged or checked after the recipe, and when, if anything. */
     since?: string;
   }): Promise<AfterRecipe>;
   /** Apply the change the user asked for to a recipe written for `request`. */
@@ -599,7 +601,7 @@ Amounts the user fixed in the original request stay fixed unless the change says
       return dropEmptyRemember(answer);
     },
 
-    routeAfterRecipe({ text, title, portions, ingredients, offered, since }) {
+    routeAfterRecipe({ text, title, portions, ingredients, offered, minutesAgo, since }) {
       const offer =
         offered.length > 0
           ? `\nThe bot then offered these in place of an ingredient the user removed: ${offered.join(", ")}.`
@@ -607,7 +609,7 @@ Amounts the user fixed in the original request stay fixed unless the change says
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         {
           type: "text",
-          text: `The recipe just given: ${title}, which makes ${portions} ${portions === 1 ? "portion" : "portions"}. Its ingredients: ${ingredients.join(", ")}.${offer}${since ? `\nAfter the recipe, the user logged or checked: ${since}.` : ""}
+          text: `The recipe, given ${minutesAgo} minutes ago: ${title}, which makes ${portions} ${portions === 1 ? "portion" : "portions"}. Its ingredients: ${ingredients.join(", ")}.${offer}${since ? `\nAfter the recipe, the user ${since}.` : ""}
 
 The user's message: ${text}`,
         },

@@ -153,6 +153,7 @@ describe("routing a message sent after a recipe", () => {
       portions: 4,
       ingredients: ["Rice", "Eggs"],
       offered: [],
+      minutesAgo: 5,
     });
 
     expect(answer).toEqual({ kind: "recipe_change", portions: 0 });
@@ -165,7 +166,7 @@ describe("routing a message sent after a recipe", () => {
           content: [
             {
               type: "text",
-              text: "The recipe just given: Kimchi fried rice, which makes 4 portions. Its ingredients: Rice, Eggs.\n\nThe user's message: no egg",
+              text: "The recipe, given 5 minutes ago: Kimchi fried rice, which makes 4 portions. Its ingredients: Rice, Eggs.\n\nThe user's message: no egg",
             },
           ],
         },
@@ -197,11 +198,12 @@ describe("routing a message sent after a short answer", () => {
       portions: 1,
       ingredients: ["Chicken"],
       offered: ["courgette (160 g)", "baby corn (150 g)"],
+      minutesAgo: 5,
     });
 
     const { messages } = calls[0]?.body as { messages: { content: { text: string }[] }[] };
     expect(messages[0]!.content[0]!.text).toBe(
-      "The recipe just given: Curry, which makes 1 portion. Its ingredients: Chicken.\nThe bot then offered these in place of an ingredient the user removed: courgette (160 g), baby corn (150 g).\n\nThe user's message: courgette",
+      "The recipe, given 5 minutes ago: Curry, which makes 1 portion. Its ingredients: Chicken.\nThe bot then offered these in place of an ingredient the user removed: courgette (160 g), baby corn (150 g).\n\nThe user's message: courgette",
     );
   });
 });
@@ -240,10 +242,11 @@ describe("what the model is told about a recipe that was eaten", () => {
       portions: 4,
       ingredients: ["Turkey"],
       offered: [],
-      since: "Rice",
+      minutesAgo: 90,
+      since: "logged this meal: Rice, 200 kcal, 5 minutes ago",
     });
 
-    expect(textOf(calls[0]?.body)).toContain("\nAfter the recipe, the user logged or checked: Rice.\n");
+    expect(textOf(calls[0]?.body)).toContain("\nAfter the recipe, the user logged this meal: Rice, 200 kcal, 5 minutes ago.\n");
   });
 
   it("says that several photos are of one meal", async () => {

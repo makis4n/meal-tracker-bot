@@ -85,6 +85,9 @@ export interface Deps {
 // All photos of an album go into one request, and a Worker has 128 MB of memory.
 const MAX_ALBUM_BYTES = 20 * 1024 * 1024;
 const ALBUM_TOO_LARGE = "Those files are too large together. Send them as photos instead of files.";
+const FILE_LEFT_OUT =
+  "Those files are too large together, so this one is left out. The meal is logged without it. Reply to correct it.";
+const UNCLEAR_ABOUT_RECIPE = "Couldn't work that out just now. Reply again to retry.";
 const PHOTO_NOT_ADDED =
   "Couldn't add this photo. The meal is logged without it. Reply to correct it.";
 // Cooking takes a while, so "log it" and "ate one portion" reach back further than a correction.
@@ -328,7 +331,9 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
       );
       if (!recipe) await replyWithoutTarget(message.reply_to_message.message_id, message, deps);
       else if (isLogRequest(message.text)) await logRecipe(recipe, 1, message, deps);
-      else if (saysEaten(message.text)) await routeAfterRecipe(recipe, message.text, message, deps);
+      else if (saysEaten(message.text)) {
+        await routeAfterRecipe(recipe, message.text, message, deps, true);
+      }
       else if (asksForFullRecipe(message.text)) await resendRecipe(recipe, message, deps);
       else await changeRecipe(recipe, message.text, message, deps);
     }
@@ -516,7 +521,9 @@ async function handleAlbumPhoto(
   };
   const photos = [...earlier, photo];
   if (photos.reduce((sum, { bytes }) => sum + bytes, 0) > MAX_ALBUM_BYTES) {
-    await reply(message, ALBUM_TOO_LARGE, deps);
+    const logged = await albumMeal(earlier, chatId, deps);
+    if (logged) await replyAbout(logged, FILE_LEFT_OUT, message, deps);
+    else await reply(message, ALBUM_TOO_LARGE, deps);
     return;
   }
   await store.addAlbumPhoto(db, chatId, groupId, photo, message.date);
@@ -526,6 +533,8 @@ async function handleAlbumPhoto(
 
   if (text?.startsWith("/")) {
     if (parseCommand(text)?.name === "check") {
+      // The caption came with a later photo than the first, which was taken as eaten.
+      if (meal) await store.deleteMeal(db, meal.id);
       await checkPhotos(fileIds, afterCommand(text), message, deps);
     } else if (message.caption) {
       await reply(message, COMMAND_IN_CAPTION, deps);
@@ -567,16 +576,25 @@ async function addPhotoToMeal(
     console.error(`Adding a photo to a meal failed (${reason})`, error);
   }
   if (!answer?.is_meal) {
-    // Linked, so that a reply to the photo or to this answer corrects the meal.
-    await store.linkMessage(deps.db, message.chat.id, message.message_id, meal.id);
-    const sent = await reply(message, PHOTO_NOT_ADDED, deps);
-    await store.linkMessage(deps.db, message.chat.id, sent.message_id, meal.id);
+    await replyAbout(meal, PHOTO_NOT_ADDED, message, deps);
     return;
   }
   const { remember: _, ...estimate } = answer;
   const values = mealValues(estimate);
   await store.updateMeal(deps.db, meal.id, values);
   await replyWithEstimate(meal.id, estimate, values, meal.local_date, message, deps, "photo");
+}
+
+/** Reply with a text about a meal, so that a reply to it or to the message corrects the meal. */
+async function replyAbout(
+  meal: store.MealRow,
+  text: string,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  await store.linkMessage(deps.db, message.chat.id, message.message_id, meal.id);
+  const sent = await reply(message, text, deps);
+  await store.linkMessage(deps.db, message.chat.id, sent.message_id, meal.id);
 }
 
 /** Whether a text says that something was eaten, in English or Swedish. */
@@ -592,9 +610,13 @@ const PORTION_WORDS =
 // Words of a title that say nothing about which dish it is.
 const TITLE_FILLERS = new Set(["and", "with", "the", "for", "och", "med"]);
 
-/** Whether a text has a word of the recipe's title in it, such as "chili" for "Turkey chili". */
+/**
+ * Whether a text has a word of the recipe's title in it, such as "chili" for "Turkey chili" or
+ * "burger" for "Turkey burgers".
+ */
 function namesRecipe(text: string, title: string): boolean {
-  const wordsOf = (value: string) => value.toLowerCase().match(/\p{L}{3,}/gu) ?? [];
+  const wordsOf = (value: string) =>
+    (value.toLowerCase().match(/\p{L}{3,}/gu) ?? []).map((word) => word.replace(/s$/, ""));
   const words = new Set(wordsOf(text));
   return wordsOf(title).some((word) => !TITLE_FILLERS.has(word) && words.has(word));
 }
@@ -622,25 +644,14 @@ async function logLatestRecipe(
     await logRecipe(recipe, 1, message, deps);
     return true;
   }
-  const isRecent = (at: number | undefined) =>
-    at !== undefined && message.date - at <= FOLLOW_UP_WINDOW_SECONDS;
-  const recentMeal = isRecent(meal?.logged_at) ? meal : null;
-  const recentAside = isRecent(aside?.created_at) ? aside : null;
   // Right after the recipe every text is routed anyway (see routeAfterRecipe).
-  if (!meal && !aside && isRecent(recipe.created_at)) return false;
-  // "Only half a portion" right after logging the recipe corrects what was logged.
-  if (recentMeal?.description.includes(recipe.title)) return false;
-  // With another meal just logged or checked, "half a portion" is about that one. The recipe
-  // has to be named.
-  const about =
-    namesRecipe(text, recipe.title) || (!recentMeal && !recentAside && PORTION_WORDS.test(text));
-  if (!about) return false;
-
-  const since = recentMeal?.description ?? (recentAside ? checkedDescription(recentAside) : undefined);
+  if (!meal && !aside && age <= FOLLOW_UP_WINDOW_SECONDS) return false;
+  // Only a sign that it may be about the recipe. The model decides, knowing what was logged.
+  if (!namesRecipe(text, recipe.title) && !PORTION_WORDS.test(text)) return false;
   await showTyping(message, deps);
   let answer: AfterRecipe;
   try {
-    answer = await askAboutRecipe(recipe, text, deps, since);
+    answer = await askAboutRecipe(recipe, text, message, deps);
   } catch (error) {
     if (!(error instanceof EstimateError)) throw error;
     console.error("Asking whether a recipe was eaten failed", error);
@@ -648,14 +659,29 @@ async function logLatestRecipe(
   }
   if (answer.kind === "ate_recipe") await logRecipe(recipe, answer.portions, message, deps);
   else if (answer.kind === "ate_with_other_food") await logWithRecipe(recipe, text, message, deps);
+  else if (answer.kind === "corrects_meal" && meal) await correctMeal(meal, text, message, deps);
   else return false;
   return true;
 }
 
-function checkedDescription(row: store.AsideRow): string {
-  const aside = readAside(row);
-  if (aside?.kind === "check") return aside.estimate.description;
-  return aside?.kind === "suggest" ? `what to order at ${aside.restaurant}` : "something else";
+/** What was logged or checked last after a recipe, as the end of "After the recipe, the user …". */
+async function afterTheRecipe(
+  recipe: store.RecipeRow,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<string | undefined> {
+  const meal = await store.getLatestMeal(deps.db, message.chat.id);
+  const row = await store.getLatestAside(deps.db, message.chat.id);
+  const ago = (at: number) => `${Math.round((message.date - at) / 60)} minutes ago`;
+  if (row && row.created_at > recipe.created_at && row.created_at > (meal?.logged_at ?? 0)) {
+    const aside = readAside(row);
+    const what =
+      aside?.kind === "check" ? `checked, but did not log, ${aside.estimate.description}` : null;
+    if (what) return `${what}, ${ago(row.created_at)}`;
+    if (aside) return `asked what to order at a restaurant, ${ago(row.created_at)}`;
+  }
+  if (!meal || meal.logged_at <= recipe.created_at) return undefined;
+  return `logged this meal: ${meal.description}, ${Math.round(meal.calories)} kcal, ${ago(meal.logged_at)}`;
 }
 
 /** Log a meal that a recipe is part of, giving the model the recipe's own numbers for it. */
@@ -676,13 +702,13 @@ async function logWithRecipe(
 }
 
 /** What a message has to do with a recipe, according to the model. */
-function askAboutRecipe(
+async function askAboutRecipe(
   row: store.RecipeRow,
   text: string,
+  message: TelegramMessage,
   deps: Deps,
-  // What was logged or checked after the recipe.
-  since?: string,
 ): Promise<AfterRecipe> {
+  const since = await afterTheRecipe(row, message, deps);
   return deps.estimator.routeAfterRecipe({
     text,
     title: row.title,
@@ -690,6 +716,7 @@ function askAboutRecipe(
     ingredients: (storedRecipe(row)?.recipe.ingredients ?? []).map((item) => item.name),
     // Without these, a bare "courgette" after "you could use courgette" looks like a meal.
     offered: lastOffered(row.request),
+    minutesAgo: Math.round((message.date - row.created_at) / 60),
     ...(since === undefined ? {} : { since }),
   });
 }
@@ -1629,7 +1656,8 @@ async function makeRecipe(request: string, message: TelegramMessage, deps: Deps)
 }
 
 /**
- * Handle text sent right after a recipe without replying to it. People type "no egg" as a
+ * Handle text sent right after a recipe without replying to it, or a reply to it that speaks of
+ * eating. People type "no egg" as a
  * plain message, and treating that as a meal to log is never what they meant, so the model
  * decides whether it changes the recipe or describes something eaten.
  */
@@ -1638,6 +1666,7 @@ async function routeAfterRecipe(
   text: string,
   message: TelegramMessage,
   deps: Deps,
+  isReply = false,
 ): Promise<void> {
   if (asksForFullRecipe(text)) {
     await resendRecipe(row, message, deps);
@@ -1647,18 +1676,28 @@ async function routeAfterRecipe(
   await showTyping(message, deps);
   let answer: AfterRecipe;
   try {
-    answer = await askAboutRecipe(row, text, deps);
+    answer = await askAboutRecipe(row, text, message, deps);
   } catch (error) {
     // Unknown, so take the path that cannot alter anything: a meal estimate says so itself
     // when the text is not a meal.
     console.error("Routing after a recipe failed", error);
+    if (isReply) {
+      // Linked, so that a retry sent as a reply to this reaches the recipe again.
+      await store.linkRecipeMessage(deps.db, message.chat.id, message.message_id, row.id);
+      const sent = await reply(message, UNCLEAR_ABOUT_RECIPE, deps);
+      await store.linkRecipeMessage(deps.db, message.chat.id, sent.message_id, row.id);
+      return;
+    }
     answer = { kind: "meal", portions: 0 };
   }
   const { kind, portions } = answer;
+  const latest = await store.getLatestMeal(deps.db, message.chat.id);
+  const later = latest && latest.logged_at > row.created_at ? latest : null;
   if (kind === "ate_recipe") await logRecipe(row, portions, message, deps);
   else if (kind === "ate_with_other_food") await logWithRecipe(row, text, message, deps);
+  else if (kind === "corrects_meal" && later) await correctMeal(later, text, message, deps);
   else if (kind === "recipe_change") await changeRecipe(row, text, message, deps, startedAt);
-  else if (kind === "meal") await logText(text, message, deps, true);
+  else if (kind === "meal" || kind === "corrects_meal") await logText(text, message, deps, true);
   else await reply(message, NOT_A_MEAL_AFTER_RECIPE, deps);
 }
 

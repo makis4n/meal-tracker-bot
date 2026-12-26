@@ -733,7 +733,7 @@ describe("parseMultiple", () => {
     ["2x1", 2, ["1"]],
     ["2 x1", 2, ["1"]],
     ["3×2", 3, ["2"]],
-    ["2xshake", 2, ["shake"]],
+    ["2 xl burger", 2, ["xl burger"]],
   ])("reads %j", (text, count, names) => {
     expect(parseMultiple(text)).toEqual({ count, names });
   });

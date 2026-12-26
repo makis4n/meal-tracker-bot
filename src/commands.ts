@@ -55,7 +55,7 @@ const MAX_COUNT = 20;
 export function parseMultiple(text: string): { count: number; names: string[] } | null {
   const phrase = normalisePhrase(text).replace(/\s+/g, " ");
   const number = "\\d{1,2}(?:[.,]\\d{1,2})?";
-  const before = new RegExp(`^(${number}|${Object.keys(COUNT_WORDS).join("|")})(?:( ?[x×*]) ?| )(.+)$`);
+  const before = new RegExp(`^(${number}|${Object.keys(COUNT_WORDS).join("|")})(?:( ?[x×*])(?= |\\d) ?| )(.+)$`);
   const after = new RegExp(`^(.+?) ?([x×*]) ?(${number})$`);
   const first = before.exec(phrase);
   const last = after.exec(phrase);
