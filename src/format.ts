@@ -38,22 +38,17 @@ export function shownOptions(suggestions: Suggestions): Suggestions["options"] {
 const kcal = (value: number) => Math.round(value).toLocaleString("en-US");
 const grams = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
 
-const LONG = { protein: "protein", carbs: "carbs", fat: "fat" };
-// For lists, under or over a line with the long names in the same order.
-const SHORT = { protein: "P", carbs: "C", fat: "F" };
-
 /**
  * Carbs and fat as ", 60 g carbs, 12 g fat", or "" if unknown. With `isPartial`, a "+" says that
  * there was more, in meals that have none.
  */
 function carbsAndFat(
   { carbs_g, fat_g }: CarbsAndFat,
-  names = LONG,
   { isPartial = false, separator = ", ", format = grams } = {},
 ): string {
   if (carbs_g === null || fat_g === null) return "";
   const more = isPartial ? "+" : "";
-  return `${separator}${format(carbs_g)}${more} g ${names.carbs}${separator}${format(fat_g)}${more} g ${names.fat}`;
+  return `${separator}${format(carbs_g)}${more} g carbs${separator}${format(fat_g)}${more} g fat`;
 }
 
 /**
@@ -67,15 +62,15 @@ export function formatMacros(meal: FullMacros): string {
   return `${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein${carbsAndFat(meal)}`;
 }
 
-/** The same with short names, for lists. */
-const shortMacros = (meal: FullMacros, isPartial = false) =>
-  `${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g ${SHORT.protein}${carbsAndFat(meal, SHORT, { isPartial })}`;
+/** The same without carbs and fat, for the lines of a list that has them in its total. */
+const listMacros = (meal: Macros) =>
+  `${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`;
 
 // Recipes are shown in whole grams; the stored portion keeps its decimal.
 const whole = (value: number) => Math.round(value).toLocaleString("en-US");
 const recipePortion = (portion: FullMacros, aim: Macros | null) => {
   const aimText = aim ? ` (aim ${kcal(aim.calories)} kcal, ${whole(aim.protein_g)} g protein)` : "";
-  return `${kcal(portion.calories)} kcal, ${whole(portion.protein_g)} g protein${carbsAndFat(portion, LONG, { format: whole })}${aimText}`;
+  return `${kcal(portion.calories)} kcal, ${whole(portion.protein_g)} g protein${carbsAndFat(portion, { format: whole })}${aimText}`;
 };
 const MISSED_AIM = "Couldn't get within 10% of your aim with these ingredients.";
 
@@ -111,7 +106,7 @@ export function formatTotalsLine(
 ): string {
   const calorieTarget = targets?.calories == null ? "" : ` / ${kcal(targets.calories)}`;
   const proteinTarget = targets?.protein_g == null ? "" : ` / ${grams(targets.protein_g)}`;
-  return `${label}: ${kcal(totals.calories)}${calorieTarget} kcal · ${grams(totals.protein_g)}${proteinTarget} g protein${carbsAndFat(totals, LONG, { isPartial: totals.without_carbs_fat > 0, separator: " · " })}`;
+  return `${label}: ${kcal(totals.calories)}${calorieTarget} kcal · ${grams(totals.protein_g)}${proteinTarget} g protein${carbsAndFat(totals, { isPartial: totals.without_carbs_fat > 0, separator: " · " })}`;
 }
 
 type EstimatedMeal = FullMacros &
@@ -127,8 +122,7 @@ function mealLines(meal: EstimatedMeal): string[] {
     ...shown.map((item) => {
       // A suggested menu item is logged without a weight.
       const weight = item.grams > 0 ? `, ${grams(item.grams)} g` : "";
-      const { calories, protein_g, carbs_g = null, fat_g = null } = item;
-      return `• ${item.name}${weight}: ${shortMacros({ calories, protein_g, carbs_g, fat_g })}`;
+      return `• ${item.name}${weight}: ${listMacros(item)}`;
     }),
     ...(hidden > 0 ? [`…and ${hidden} more`] : []),
     [`Confidence: ${meal.confidence}.`, meal.note].filter(Boolean).join(" "),
@@ -371,11 +365,10 @@ export function formatDaySummary(
   targets: Targets | null,
   day: "Today" | "Yesterday" = "Today",
 ): string {
-  // Carbs and fat are in the totals line only, which keeps the list easy to scan.
   // Numbered, so that /undo can name a meal by its place in this list.
   const lines = meals.map(
     (meal, index) =>
-      `${index + 1}. ${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`,
+      `${index + 1}. ${meal.description}: ${listMacros(meal)}`,
   );
   return [
     ...(lines.length > 0 ? lines : [`Nothing logged ${day.toLowerCase()}.`]),
@@ -520,7 +513,7 @@ export function formatWeek(
   trend: WeightTrend | null = null,
 ): string {
   const lines = days.map(({ date, totals }) => {
-    const value = totals ? shortMacros(totals, totals.without_carbs_fat > 0) : "–";
+    const value = totals ? listMacros(totals) : "–";
     return `${formatDateLabel(date)}: ${value}`;
   });
   const logged = days.slice(0, -1).flatMap((day) => (day.totals ? [day.totals] : []));
@@ -537,7 +530,7 @@ export function formatWeek(
     };
     lines.push(
       "",
-      `Average over ${logged.length} ${logged.length === 1 ? "day" : "days"}, not counting today: ${shortMacros(averages)}`,
+      `Average over ${logged.length} ${logged.length === 1 ? "day" : "days"}, not counting today: ${formatMacros(averages)}`,
     );
   }
   if (trend) lines.push("", formatWeightTrend(trend));

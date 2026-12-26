@@ -294,15 +294,15 @@ describe("/week", () => {
 
     expect(bot.telegram.lastText).toBe(
       [
-        "Tue 15 Dec: 1,000 kcal, 50 g P",
+        "Tue 15 Dec: 1,000 kcal, 50 g protein",
         "Wed 16 Dec: –",
         "Thu 17 Dec: –",
         "Fri 18 Dec: –",
         "Sat 19 Dec: –",
         "Sun 20 Dec: –",
-        "Mon 21 Dec: 2,000 kcal, 101 g P",
+        "Mon 21 Dec: 2,000 kcal, 101 g protein",
         "",
-        "Average over 1 day, not counting today: 1,000 kcal, 50 g P",
+        "Average over 1 day, not counting today: 1,000 kcal, 50 g protein",
       ].join("\n"),
     );
   });

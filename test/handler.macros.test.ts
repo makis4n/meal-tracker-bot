@@ -39,8 +39,8 @@ describe("carbs and fat of a meal", () => {
     expect(bot.telegram.lastText).toBe(
       [
         CURRY_LINE,
-        "• Chicken, 150 g: 250 kcal, 46 g P, 0 g C, 5.4 g F",
-        "• Rice, 200 g: 260 kcal, 5 g P, 57.3 g C, 0.6 g F",
+        "• Chicken, 150 g: 250 kcal, 46 g protein",
+        "• Rice, 200 g: 260 kcal, 5 g protein",
         "Confidence: high.",
         "",
         "Today: 510 kcal · 51 g protein · 57.4 g carbs · 6 g fat",
@@ -52,7 +52,7 @@ describe("carbs and fat of a meal", () => {
   it.each([
     ["/today", "1. Chicken curry: 510 kcal, 51 g protein\n"],
     ["/today", "Today: 510 kcal · 51 g protein · 57.4 g carbs · 6 g fat"],
-    ["/week", "Mon 21 Dec: 510 kcal, 51 g P, 57.4 g C, 6 g F"],
+    ["/week", "Mon 21 Dec: 510 kcal, 51 g protein"],
     ["/undo", `Removed: Chicken curry (${CURRY_FIGURES}).`],
     ["/save curry", `Saved "curry" as number 2: Chicken curry, ${CURRY_FIGURES}. Send`],
     ["/meals", `1. lunch: ${CURRY_FIGURES}`],

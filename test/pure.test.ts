@@ -230,7 +230,7 @@ describe("formatEstimateReply", () => {
     expect(reply(1, "Portion unclear.")).toBe(
       [
         "Feast: 2,500 kcal, 90 g protein, 210 g carbs, 80.3 g fat",
-        "• Item 1, 100 g: 100 kcal, 5 g P",
+        "• Item 1, 100 g: 100 kcal, 5 g protein",
         "Confidence: low. Portion unclear.",
         "",
         "Today: 3,100 / 2,200 kcal · 120 / 150 g protein · 260+ g carbs · 95.5+ g fat",
@@ -281,8 +281,8 @@ describe("item lines", () => {
     ["the check reply", formatCheckReply({ meal, totals, targets: null })],
   ])("leave out the weight only for an item without one in %s", (_label, text) => {
     expect(text.split("\n").slice(1, 3)).toEqual([
-      "• Salad: 450 kcal, 38 g P",
-      "• Bread, 40 g: 100 kcal, 2 g P",
+      "• Salad: 450 kcal, 38 g protein",
+      "• Bread, 40 g: 100 kcal, 2 g protein",
     ]);
   });
 });
@@ -299,10 +299,10 @@ describe("formatWeek", () => {
       { date: "2026-12-21", totals: { calories: 300, protein_g: 10, carbs_g: null, fat_g: null, without_carbs_fat: 1 } },
     ]);
 
-    expect(text).toContain("Average over 1 day, not counting today: 1,800 kcal, 100 g P");
+    expect(text).toContain("Average over 1 day, not counting today: 1,800 kcal, 100 g protein");
   });
 
-  it("shows carbs and fat, with a + where some meals have none, and averages only complete days", () => {
+  it("has carbs and fat in the average only, and not when some meals have none", () => {
     const day = (date: string, carbs_g: number, without_carbs_fat = 0) => ({
       date,
       totals: { calories: 2000, protein_g: 150, carbs_g, fat_g: 60, without_carbs_fat },
@@ -310,21 +310,21 @@ describe("formatWeek", () => {
     const today = day("2026-12-21", 50);
 
     expect(formatWeek([day("2026-12-19", 200), day("2026-12-20", 220), today]).split("\n")).toEqual([
-      "Sat 19 Dec: 2,000 kcal, 150 g P, 200 g C, 60 g F",
-      "Sun 20 Dec: 2,000 kcal, 150 g P, 220 g C, 60 g F",
-      "Mon 21 Dec: 2,000 kcal, 150 g P, 50 g C, 60 g F",
+      "Sat 19 Dec: 2,000 kcal, 150 g protein",
+      "Sun 20 Dec: 2,000 kcal, 150 g protein",
+      "Mon 21 Dec: 2,000 kcal, 150 g protein",
       "",
-      "Average over 2 days, not counting today: 2,000 kcal, 150 g P, 210 g C, 60 g F",
+      "Average over 2 days, not counting today: 2,000 kcal, 150 g protein, 210 g carbs, 60 g fat",
     ]);
     const partial = formatWeek([day("2026-12-19", 200), day("2026-12-20", 90, 1), today]);
-    expect(partial).toContain("Sun 20 Dec: 2,000 kcal, 150 g P, 90+ g C, 60+ g F");
-    expect(partial).toMatch(/not counting today: 2,000 kcal, 150 g P$/);
+    expect(partial).toContain("Sun 20 Dec: 2,000 kcal, 150 g protein");
+    expect(partial).toMatch(/not counting today: 2,000 kcal, 150 g protein$/);
   });
 
   it("gives no average when only today has meals", () => {
     const text = formatWeek([{ date: "2026-12-21", totals: { calories: 300, protein_g: 10, carbs_g: null, fat_g: null, without_carbs_fat: 1 } }]);
 
-    expect(text).toBe("Mon 21 Dec: 300 kcal, 10 g P");
+    expect(text).toBe("Mon 21 Dec: 300 kcal, 10 g protein");
   });
 });
 
@@ -673,7 +673,7 @@ describe("formatCheckReply", () => {
     ).toBe(
       [
         "Burger: 650 kcal, 45 g protein, 0 g carbs, 51 g fat",
-        "• Patty, 150 g: 650 kcal, 45 g P",
+        "• Patty, 150 g: 650 kcal, 45 g protein",
         "Confidence: low. Size is a guess.",
         "",
         "Not logged. Today with it: 1,550 / 1,950 kcal · 85 / 150 g protein · 90 g carbs · 70 g fat",

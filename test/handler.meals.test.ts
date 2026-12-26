@@ -427,8 +427,8 @@ describe("logging a saved meal by name", () => {
       replyTo: 3,
       text: [
         "Oats with whey: 420 kcal, 34.5 g protein",
-        "• Oats, 80 g: 300 kcal, 10.5 g P",
-        "• Whey, 30 g: 120 kcal, 24 g P",
+        "• Oats, 80 g: 300 kcal, 10.5 g protein",
+        "• Whey, 30 g: 120 kcal, 24 g protein",
         "Confidence: high. Weighed.",
         "",
         "Today: 840 kcal · 69 g protein",
@@ -586,7 +586,7 @@ describe("logging a saved meal by number", () => {
       replyTo: 5,
       text: [
         "Tomato soup: 250 kcal, 8 g protein",
-        "• Tomato soup, 100 g: 250 kcal, 8 g P",
+        "• Tomato soup, 100 g: 250 kcal, 8 g protein",
         "Confidence: medium.",
         "",
         "Today: 920 kcal · 50.5 g protein",

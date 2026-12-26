@@ -87,7 +87,7 @@ describe("/check as text", () => {
     expect(bot.telegram.lastText).toBe(
       [
         "Burger: 650 kcal, 45 g protein",
-        "• Burger, 100 g: 650 kcal, 45 g P",
+        "• Burger, 100 g: 650 kcal, 45 g protein",
         "Confidence: medium.",
         "",
         "Not logged. Today with it: 1,550 / 1,950 kcal · 85 / 150 g protein",
@@ -105,8 +105,8 @@ describe("/check as text", () => {
     expect(telegram.lastText).toBe(
       [
         "Chicken and rice: 508 kcal, 51.6 g protein",
-        "• Chicken, 150 g: 247 kcal, 46.3 g P",
-        "• Rice, 200 g: 260 kcal, 5.3 g P",
+        "• Chicken, 150 g: 247 kcal, 46.3 g protein",
+        "• Rice, 200 g: 260 kcal, 5.3 g protein",
         "Confidence: high. Oil is a guess.",
         "",
         "Not logged. Today with it: 508 kcal · 51.6 g protein",
