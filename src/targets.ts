@@ -25,6 +25,9 @@ const ACTIVITY_FACTORS: Record<Activity, number> = {
 const CALORIE_FACTORS: Record<Goal, number> = { lose: 0.8, maintain: 1, gain: 1.1 };
 const PROTEIN_PER_KG: Record<Goal, number> = { lose: 2, maintain: 1.6, gain: 1.8 };
 
+/** What is missing when the note does not say what the person wants for their weight. */
+export const MISSING_GOAL = "goal (lose, maintain or gain weight)";
+
 const nearest = (value: number, step: number) => Math.round(value / step) * step;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -38,7 +41,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
  * gain. Calories and maintenance are rounded to the nearest 50, protein to the nearest 5.
  * The suggested calories are kept within 500-10000 and protein within 10-500.
  *
- * @param body The numbers from the body note. An unknown goal counts as maintain.
+ * @param body The numbers from the body note.
  * @param loggedKg The most recently logged weight, which replaces the note's, or null.
  * @returns The suggestion, or the names of what is missing for one.
  */
@@ -46,7 +49,7 @@ export function suggestTargets(
   body: Body,
   loggedKg: number | null,
 ): { suggestion: Suggestion; missing: null } | { suggestion: null; missing: string[] } {
-  const { height_cm: cm, age, sex, activity } = body;
+  const { height_cm: cm, age, sex, activity, goal } = body;
   const kg = loggedKg ?? body.weight_kg;
   const missing = [
     ...(cm > 0 ? [] : ["height"]),
@@ -54,12 +57,12 @@ export function suggestTargets(
     ...(age > 0 ? [] : ["age"]),
     ...(sex === "unknown" ? ["sex"] : []),
     ...(activity === "unknown" ? ["activity level"] : []),
+    ...(goal === "unknown" ? [MISSING_GOAL] : []),
   ];
-  // The two comparisons with "unknown" are repeated so that the types are narrowed below.
-  if (missing.length > 0 || sex === "unknown" || activity === "unknown") {
+  // The comparisons with "unknown" are repeated so that the types are narrowed below.
+  if (missing.length > 0 || sex === "unknown" || activity === "unknown" || goal === "unknown") {
     return { suggestion: null, missing };
   }
-  const goal = body.goal === "unknown" ? "maintain" : body.goal;
   const resting = 10 * kg + 6.25 * cm - 5 * age + (sex === "male" ? 5 : -161);
   const maintenance = resting * ACTIVITY_FACTORS[activity];
   return {

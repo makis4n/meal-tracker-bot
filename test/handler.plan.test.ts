@@ -16,16 +16,16 @@ import {
 const PLAN_USAGE =
   "Usage: /plan 3 sets your main meals a day (1 to 8). /plan shows your plan.";
 const DAILY_USAGE =
-  "Usage: /daily protein, or its number, marks or unmarks a saved meal you eat every day.";
+  "Usage: /daily oats, or its number, marks or unmarks a saved meal you eat every day.";
 const DAILY_HINT =
-  "/daily protein, or its number, marks or unmarks a saved meal you eat every day.";
+  "/daily oats, or its number, marks or unmarks a saved meal you eat every day. You still log it when you have it.";
 const PLAN_HINT =
-  "/plan 4 changes the number. /daily protein marks a saved meal you eat every day.";
+  "/plan 4 changes the number. /daily oats marks a saved meal you eat every day.";
 const NOTHING_DAILY = "No daily meals.";
 const COVERED = "Your daily meals already cover your calorie target, so there is no aim per meal.";
 const NO_TARGETS = "No targets set, so there is no aim per meal. /goal 1950 150 sets them.";
 const DEFAULT_AIM = "Each main meal aims for 733 kcal and 50 g protein.";
-const MARKED = '"shake" is now a daily meal.';
+const MARKED = '"shake" is now a daily meal. You still log it when you have it.';
 const UNMARKED = '"shake" is no longer a daily meal.';
 
 /** The whole /plan reply. */
@@ -485,7 +485,7 @@ describe("plan commands from others", () => {
 });
 
 describe("plan commands in the help text", () => {
-  it.each(["/plan 3", "/daily protein"])("lists %s", async (usage) => {
+  it.each(["/plan 3", "/daily oats"])("lists %s", async (usage) => {
     const { send, telegram } = createBot();
 
     await send({ text: "/help" });

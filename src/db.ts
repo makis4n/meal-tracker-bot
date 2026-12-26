@@ -47,7 +47,11 @@ export type MealUpdate = Pick<
 >;
 
 /** A meal before a correction, and when it had itself been corrected before that. */
-type MealVersion = MealUpdate & { corrected_at: number | null };
+type MealVersion = MealUpdate & {
+  corrected_at: number | null;
+  /** Missing from versions kept before a correction could move a meal to another day. */
+  local_date?: string;
+};
 
 /** What a saved meal keeps of a meal: everything but where its figures came from. */
 export type SavedValues = Omit<MealUpdate, "source_url">;
@@ -272,7 +276,7 @@ const MAX_VERSIONS = 10;
 /** The columns a correction replaces, as they are now. */
 function currentVersion(meal: MealRow): MealVersion {
   const { description, calories, protein_g, carbs_g, fat_g, confidence, note, items_json } = meal;
-  const { source_url, corrected_at } = meal;
+  const { source_url, corrected_at, local_date } = meal;
   return {
     description,
     calories,
@@ -284,6 +288,7 @@ function currentVersion(meal: MealRow): MealVersion {
     items_json,
     source_url,
     corrected_at,
+    local_date,
   };
 }
 
@@ -296,18 +301,21 @@ const readVersions = (meal: MealRow) => JSON.parse(meal.versions_json ?? "[]") a
  * @param meal The meal as it is now.
  * @param values New estimate values.
  * @param at Unix seconds.
+ * @param localDate The day it counts towards from now on, YYYY-MM-DD.
  */
 export async function correctMeal(
   db: D1Database,
   meal: MealRow,
   values: MealUpdate,
   at: number,
+  localDate = meal.local_date,
 ): Promise<void> {
   const versions = [...readVersions(meal), currentVersion(meal)].slice(-MAX_VERSIONS);
   // Together, so that the old version cannot be lost if the second fails.
   await db.batch([
     updateStatement(db, meal.id, values),
     versionsStatement(db, meal.id, versions, at),
+    dateStatement(db, meal.id, localDate),
   ]);
 }
 
@@ -325,8 +333,13 @@ export async function undoCorrection(db: D1Database, meal: MealRow): Promise<Mea
   await db.batch([
     updateStatement(db, meal.id, previous),
     versionsStatement(db, meal.id, versions, previous.corrected_at),
+    dateStatement(db, meal.id, previous.local_date ?? meal.local_date),
   ]);
   return getMeal(db, meal.id);
+}
+
+function dateStatement(db: D1Database, id: number, localDate: string): D1PreparedStatement {
+  return db.prepare("UPDATE meals SET local_date = ? WHERE id = ?").bind(localDate, id);
 }
 
 function versionsStatement(

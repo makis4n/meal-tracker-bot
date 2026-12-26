@@ -77,7 +77,7 @@ export async function handleGuest(
 }
 
 async function sendWelcome(userId: number, deps: Deps): Promise<void> {
-  await deps.telegram.sendMessage(userId, `You're in.\n\n${helpText()}`, { html: true });
+  await deps.telegram.sendMessage(userId, `You're in.\n\n${helpText(true)}`, { html: true });
 }
 
 /**

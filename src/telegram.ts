@@ -18,11 +18,19 @@ export interface TelegramMessage {
   reply_to_message?: TelegramMessage;
   /** Shared by the messages of photos or files that were sent together. */
   media_group_id?: string;
+  /** Unix seconds of the last edit, on an edited message. */
+  edit_date?: number;
+  voice?: object;
+  audio?: object;
+  video?: object;
+  video_note?: object;
 }
 
 export interface TelegramUpdate {
   update_id: number;
   message?: TelegramMessage;
+  /** Only sent if the webhook was registered for it. */
+  edited_message?: TelegramMessage;
 }
 
 export interface TelegramApi {

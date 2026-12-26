@@ -1,5 +1,6 @@
-import type { MealRow } from "./db";
+import type { MealRow, WeightRow } from "./db";
 import { sumIfKnown } from "./nutrition";
+import { mealDate } from "./time";
 
 /** The columns of a meal that an export uses. */
 export type ExportMeal = Pick<
@@ -57,6 +58,7 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
  * Build the two files of an export: every meal, and the totals of each day with a meal.
  *
  * Numbers are whole, because a spreadsheet set to Swedish does not read "42.5" as a number.
+ * The time is empty for a meal logged on another day than it was eaten.
  * Carbs and fat are empty for a meal from before they were tracked, and for a day with one.
  *
  * @param meals The meals, oldest first. At least one.
@@ -89,7 +91,9 @@ export function buildExport(meals: ExportMeal[], timeZone: string): [ExportFile,
         ["Date", "Time", "Meal", ...NUTRITION_HEADERS],
         ...meals.map((meal) => [
           meal.local_date,
-          clock.format(meal.logged_at * 1000),
+          mealDate(meal.logged_at, timeZone) === meal.local_date
+            ? clock.format(meal.logged_at * 1000)
+            : "",
           textCell(meal.description),
           ...nutritionCells([meal]),
         ]),
@@ -104,4 +108,24 @@ export function buildExport(meals: ExportMeal[], timeZone: string): [ExportFile,
       ]),
     },
   ];
+}
+
+/**
+ * Build the file of logged weights.
+ *
+ * In grams, because a whole number is read as a number by every spreadsheet, and "81.4" is not
+ * by one set to Swedish.
+ *
+ * @param weights The weights, oldest first. At least one.
+ * @returns The file.
+ */
+export function buildWeightExport(weights: Pick<WeightRow, "local_date" | "kg">[]): ExportFile {
+  return {
+    name: `weights-${weights[0]!.local_date}-to-${weights.at(-1)!.local_date}.csv`,
+    caption: `Weights: ${plural(weights.length, "day")}, in grams so that every spreadsheet reads them as numbers.`,
+    content: csv([
+      ["Date", "Weight (g)"],
+      ...weights.map(({ local_date, kg }) => [local_date, Math.round(kg * 1000)]),
+    ]),
+  };
 }

@@ -34,6 +34,6 @@ export const BODY_SYSTEM_PROMPT = `You read a short note a person wrote about th
 
 Give height in centimetres and weight in kilograms, converting from other units such as feet and inches, pounds or stone. Age is in years. Use 0 for a number, or unknown for a choice, for anything the note does not state. Never guess. If the note gives a detail more than once, the later one counts.
 
-Activity is sedentary for mostly sitting, light for light exercise one to three days a week, moderate for exercise three to five days a week, and very for exercise six or more days a week or a physical job. The goal is lose, maintain or gain, as far as the note says what they want for their weight.
+Activity is sedentary for mostly sitting, light for light exercise one to three days a week, moderate for exercise three to five days a week, and very for exercise six or more days a week or a physical job. The goal is lose, maintain or gain, as far as the note says what they want for their weight or shape: losing fat, cutting or getting lean is lose, bulking or building muscle is gain, and body recomposition is maintain.
 
 The note may be written in English or Swedish.`;

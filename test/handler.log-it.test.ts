@@ -17,7 +17,8 @@ import {
   STRANGER,
 } from "./helpers";
 
-const CHECK_HINT = 'Send "log it" to log that meal, or /check to check another.';
+const CHECK_HINT =
+  'Send "log it" to log that meal, say what to change in it, or /check another.';
 const OPTION_HINT = "To log one of these, send its number.";
 const WHICH = "Which one? Send its number.";
 const ALREADY = "That one is already logged.";
@@ -96,13 +97,13 @@ const descriptions = async () => (await meals()).map((m) => m.description);
 describe('"log it" after /check', () => {
   it("logs exactly what was checked, dated by the log message, without a model call", async () => {
     const bot = createBot();
-    // 23:50 on the 21st in Stockholm.
+    // 03:50 on the 22nd in Stockholm, which still counts as the 21st.
     bot.estimator.willReturn(checked);
-    await bot.send({ text: "/check chicken and rice", date: at("2026-12-21T22:50:00Z") });
+    await bot.send({ text: "/check chicken and rice", date: at("2026-12-22T02:50:00Z") });
     const answer = lastId(bot);
     const before = calls(bot);
-    // 00:10 on the 22nd.
-    const date = at("2026-12-21T23:10:00Z");
+    // 04:10.
+    const date = at("2026-12-22T03:10:00Z");
 
     await bot.send({ text: "log it", reply_to_message: bot.replyTo(answer), date });
 
@@ -184,16 +185,17 @@ describe('"log it" after /check', () => {
   );
 
   it.each(["log it please", "yes", "logs", "2", "no fries"])(
-    "answers a reply of %j with the hint and logs nothing",
+    "answers a reply of %j that changes nothing with the hint, and logs nothing",
     async (text) => {
       const bot = createBot();
       const answer = await check(bot);
-      const before = { rows: await rowCounts(), calls: calls(bot) };
+      const before = { rows: await rowCounts() };
+      bot.estimator.willReturn(notAMeal);
 
       await bot.send({ text, reply_to_message: bot.replyTo(answer) });
 
       expect(bot.telegram.lastText).toBe(CHECK_HINT);
-      expect(calls(bot)).toEqual(before.calls);
+      expect(bot.estimator.revisions).toMatchObject([{ correction: text }]);
       expect(await rowCounts()).toEqual({
         ...before.rows,
         processed_updates: before.rows.processed_updates! + 1,
@@ -206,11 +208,11 @@ describe('"log it" after /check', () => {
     async (text) => {
       const bot = createBot();
       await check(bot);
-      bot.estimator.willReturn(notAMeal);
+      bot.estimator.willInterpret({ target: "new_meal", estimate: notAMeal });
 
       await bot.send({ text });
 
-      expect(bot.estimator.estimates.at(-1)).toEqual({ text });
+      expect(bot.estimator.interpretations.at(-1)).toMatchObject({ text, checked: true });
       expect(await meals()).toEqual([]);
     },
   );
@@ -662,11 +664,11 @@ describe("with more than one check or suggestion", () => {
     const bot = createBot();
     await suggest(bot);
     await check(bot, burger);
-    bot.estimator.willReturn(notAMeal);
+    bot.estimator.willInterpret({ target: "new_meal", estimate: notAMeal });
 
     await bot.send({ text: "log 2" });
 
-    expect(bot.estimator.estimates.at(-1)).toEqual({ text: "log 2" });
+    expect(bot.estimator.interpretations.at(-1)).toMatchObject({ text: "log 2", checked: true });
     expect(await meals()).toEqual([]);
 
     await bot.send({ text: "log it" });

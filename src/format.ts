@@ -4,6 +4,7 @@ import type { CarbsAndFat } from "./nutrition";
 import type { MealAim } from "./recipe";
 import type { Suggestions } from "./suggest";
 import type { Suggestion } from "./targets";
+import type { WeightTrend } from "./weight";
 
 interface Macros {
   calories: number;
@@ -110,6 +111,7 @@ const UPDATED_LINES = {
  * @param input.totals Totals for the meal's date.
  * @param input.targets Daily targets, or null.
  * @param input.updated What changed an existing meal, if no new one was logged.
+ * @param input.otherDay The date label of the day it was logged for, if that is not today.
  * @returns The message text.
  */
 export function formatEstimateReply(input: {
@@ -119,8 +121,10 @@ export function formatEstimateReply(input: {
   targets: Targets | null;
   /** Set when an existing meal was changed, so the owner can see nothing was added. */
   updated?: "correction" | "photo";
+  otherDay?: string | null;
 }): string {
   return [
+    ...(input.otherDay ? [`Logged for ${input.otherDay}.`] : []),
     ...(input.updated ? [UPDATED_LINES[input.updated]] : []),
     ...mealLines(input.meal),
     "",
@@ -177,18 +181,27 @@ export function formatCheckReply(input: {
   ].join("\n");
 }
 
+function lightReason(left: number): string {
+  if (left > 0) return `You have ${kcal(left)} kcal left today, so these are light.`;
+  if (left === 0) return "You have reached today's calorie target, so these are light.";
+  return `You are ${kcal(-left)} kcal over today's target, so these are light.`;
+}
+
 /**
  * Reply for /suggest: up to four things to order.
  *
  * @param input.suggestions A found menu with at least one option.
  * @param input.budget What the meal was to come to, or null if there was no budget.
+ * @param input.lightBecauseLeft The calories left today (below 0 when over the target), if the
+ *   budget is a light meal because of that.
  * @returns The message text. A "~" marks estimated figures.
  */
 export function formatSuggestions(input: {
   suggestions: Suggestions;
   budget: Macros | null;
+  lightBecauseLeft?: number | null;
 }): string {
-  const { suggestions, budget } = input;
+  const { suggestions, budget, lightBecauseLeft = null } = input;
   const shown = shownOptions(suggestions);
   const estimated = shown.filter((option) => option.estimated).length;
   const lines = shown.map((option, i) => {
@@ -199,6 +212,7 @@ export function formatSuggestions(input: {
     return [`${i + 1}. ${option.name}: ${figures}`, sentence].filter(Boolean).join(" ");
   });
   return [
+    ...(lightBecauseLeft === null ? [] : [lightReason(lightBecauseLeft)]),
     budget
       ? `${suggestions.restaurant}, for about ${kcal(budget.calories)} kcal and ${whole(budget.protein_g)} g protein:`
       : `${suggestions.restaurant}, most protein for the calories:`,
@@ -294,17 +308,19 @@ export function formatRecipeChangeReply(input: {
 }
 
 /**
- * Today's meals and totals, used by /today and the evening summary.
+ * A day's meals and totals, used by /today, /yesterday and the evening summary.
  *
- * @param meals Today's meals in order.
- * @param totals Today's totals.
+ * @param meals The day's meals in order.
+ * @param totals The day's totals.
  * @param targets Daily targets, or null.
+ * @param day Which day it is.
  * @returns The message text.
  */
 export function formatDaySummary(
   meals: NamedMeal[],
   totals: Macros,
   targets: Targets | null,
+  day: "Today" | "Yesterday" = "Today",
 ): string {
   // Numbered, so that /undo can name a meal by its place in this list.
   const lines = meals.map(
@@ -312,9 +328,10 @@ export function formatDaySummary(
       `${index + 1}. ${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g`,
   );
   return [
-    ...(lines.length > 0 ? lines : ["Nothing logged today."]),
+    ...(lines.length > 0 ? lines : [`Nothing logged ${day.toLowerCase()}.`]),
     "",
-    formatTotalsLine("Today", totals, targets),
+    formatTotalsLine(day, totals, targets),
+    ...(day === "Yesterday" && lines.length > 0 ? ["/undo yesterday 1 removes number 1."] : []),
   ].join("\n");
 }
 
@@ -407,7 +424,7 @@ export function formatPlan(mainMeals: number, daily: DailyMeal[], result: MealAi
     dailyLine(daily),
     aimLine,
     "",
-    "/plan 4 changes the number. /daily protein marks a saved meal you eat every day.",
+    "/plan 4 changes the number. /daily oats marks a saved meal you eat every day.",
   ].join("\n");
 }
 
@@ -421,7 +438,7 @@ export function formatDailyMeals(daily: DailyMeal[]): string {
   return [
     dailyLine(daily),
     "",
-    "/daily protein, or its number, marks or unmarks a saved meal you eat every day.",
+    "/daily oats, or its number, marks or unmarks a saved meal you eat every day. You still log it when you have it.",
   ].join("\n");
 }
 
@@ -435,7 +452,7 @@ export function formatDailyMeals(daily: DailyMeal[]): string {
  * @returns The message text.
  */
 export function formatDailyReply(name: string, daily: boolean, result: MealAim): string {
-  const change = `"${name}" is ${daily ? "now" : "no longer"} a daily meal.`;
+  const change = `"${name}" is ${daily ? "now a daily meal. You still log it when you have it" : "no longer a daily meal"}.`;
   if (result.aim) return `${change} ${aimSentence(result.aim)}`;
   return result.reason === "daily_covers_target" ? `${change} ${DAILY_COVERS_TARGET}` : change;
 }
@@ -445,9 +462,13 @@ export function formatDailyReply(name: string, daily: boolean, result: MealAim):
  *
  * @param days Days oldest first, ending with today; `totals` is null for a day without meals.
  *   Today is left out of the average, since what is still to be eaten would pull it down.
+ * @param trend The weekly weight trend, or null to leave it out.
  * @returns The message text.
  */
-export function formatWeek(days: { date: string; totals: Macros | null }[]): string {
+export function formatWeek(
+  days: { date: string; totals: Macros | null }[],
+  trend: WeightTrend | null = null,
+): string {
   const lines = days.map(({ date, totals }) => {
     const value = totals ? `${kcal(totals.calories)} kcal, ${grams(totals.protein_g)} g` : "–";
     return `${formatDateLabel(date)}: ${value}`;
@@ -461,6 +482,7 @@ export function formatWeek(days: { date: string; totals: Macros | null }[]): str
       `Average over ${logged.length} ${logged.length === 1 ? "day" : "days"}, not counting today: ${kcal(average((t) => t.calories))} kcal, ${grams(average((t) => t.protein_g))} g`,
     );
   }
+  if (trend) lines.push("", formatWeightTrend(trend));
   return lines.join("\n");
 }
 
@@ -505,6 +527,19 @@ export function formatMemory(memory: Pick<MemoryRow, MemorySection> | null): str
     "",
     "/memory food followed by text sets a note. /memory food clear removes it.",
   ].join("\n");
+}
+
+/**
+ * The weekly weight trend.
+ *
+ * @param trend The trend.
+ * @returns For example "Weight, 7-day average: 81.2 kg, down 0.5 kg from the week before."
+ */
+export function formatWeightTrend({ average, change }: WeightTrend): string {
+  const start = `Weight, 7-day average: ${grams(average)} kg`;
+  if (change === null) return `${start}.`;
+  if (change === 0) return `${start}, the same as the week before.`;
+  return `${start}, ${change > 0 ? "up" : "down"} ${grams(Math.abs(change))} kg from the week before.`;
 }
 
 /**
@@ -559,11 +594,13 @@ export function formatTargetSuggestion(suggestion: Suggestion): string {
 /**
  * Text for /start and /help, grouped by what the owner wants to do.
  *
+ * @param isNew Whether to say where to start, for someone without targets.
  * @returns The message as Telegram HTML: bold headings only, so it must be sent in HTML mode
  *   and must not contain any other angle bracket or ampersand.
  */
-export function helpText(): string {
+export function helpText(isNew = false): string {
   return [
+    ...(isNew ? ["New here? Send /targets first to get your daily targets.", ""] : []),
     "<b>Log a meal</b>",
     "Send a photo or describe what you ate.",
     "Adding weights makes it more accurate.",
@@ -577,7 +614,7 @@ export function helpText(): string {
     "/suggest mcdonalds - what to order",
     "",
     "<b>Progress</b>",
-    "/today - meals and totals",
+    "/today - meals and totals. Also /yesterday",
     "/week - the last 7 days",
     "/export - your meals as spreadsheet files",
     "/weight 74.2 - log your weight",
@@ -595,7 +632,7 @@ export function helpText(): string {
     "/goal 1950 150 - set daily kcal and protein",
     "/targets - get suggested targets",
     "/plan 3 - set main meals a day",
-    "/daily protein - mark a saved meal as daily",
+    "/daily oats - mark a saved meal as daily",
     "/summary 2300 - set the daily summary time",
     "/summary - turn the summary off or on",
     "/memory - what I know about you",

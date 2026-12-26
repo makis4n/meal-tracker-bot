@@ -149,12 +149,6 @@ describe("suggestTargets", () => {
     });
   });
 
-  it("treats an unknown goal as maintaining", () => {
-    expect(suggestTargets(body({ goal: "unknown" }), null)).toEqual(
-      suggestTargets(body({ goal: "maintain" }), null),
-    );
-  });
-
   it("uses the logged weight in place of the note's", () => {
     expect(suggestTargets(body({ weight_kg: 120 }), 80)).toEqual(suggestTargets(body(), null));
   });
@@ -165,6 +159,7 @@ describe("suggestTargets", () => {
     [{ age: 0 }, "age"],
     [{ sex: "unknown" }, "sex"],
     [{ activity: "unknown" }, "activity level"],
+    [{ goal: "unknown" }, "goal (lose, maintain or gain weight)"],
   ])("names %j as %s", (fields, name) => {
     expect(suggestTargets(body(fields), null)).toEqual({ suggestion: null, missing: [name] });
   });

@@ -98,8 +98,12 @@ export class FakeEstimator implements Estimator {
   bodyReads: string[] = [];
   private bodies: (Body | Error)[] = [];
 
-  withMemory(memory: Memory) {
+  /** When each message was sent, as told to the model. */
+  sentAts: (string | undefined)[] = [];
+
+  withMemory(memory: Memory, sentAt?: string) {
     this.memories.push(memory);
+    this.sentAts.push(sentAt);
     return this;
   }
 
@@ -230,14 +234,17 @@ export class FakeEstimator implements Estimator {
 }
 
 /**
- * A stubbed API answer with the `remember` that the meal and recipe formats require, empty as
- * when there is nothing to remember. A follow-up answer carries it in its estimate.
+ * A stubbed API answer with the `remember` and `days_ago` that the formats require, as when
+ * there is nothing to remember and no day was named. A follow-up answer carries it in its estimate.
  */
 export function withRemember(value: object) {
   return {
     remember: "",
+    days_ago: -1,
     ...value,
-    ...("estimate" in value ? { estimate: { remember: "", ...(value.estimate as object) } } : {}),
+    ...("estimate" in value
+      ? { estimate: { remember: "", days_ago: -1, ...(value.estimate as object) } }
+      : {}),
   };
 }
 

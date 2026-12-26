@@ -129,11 +129,31 @@ describe("the /suggest budget", () => {
     expect(await budgetFor(bot)).toEqual({ calories: 450, protein_g: 50 });
   });
 
-  it("is the plain aim again once the target is passed", async () => {
+  it("is a light meal, with the reason, once the target is passed", async () => {
     const bot = await withTargets();
     await log(bot, 2100, 60);
 
-    expect(await budgetFor(bot)).toEqual({ calories: 650, protein_g: 50 });
+    expect(await budgetFor(bot)).toEqual({ calories: 300, protein_g: 50 });
+    expect(bot.telegram.lastText.split("\n").slice(0, 2)).toEqual([
+      "You are 150 kcal over today's target, so these are light.",
+      "Bastard Burgers, for about 300 kcal and 50 g protein:",
+    ]);
+  });
+
+  it("is all that is left in the evening, less a daily meal not had yet", async () => {
+    const bot = await withTargets();
+    await log(bot, 150, 30);
+    await bot.send({ text: "/save shake" });
+    await bot.send({ text: "/daily shake" });
+    const evening = at("2026-12-21T16:00:00Z");
+    bot.estimator.willSuggest(menu, menu);
+
+    await bot.send({ text: "/suggest bastard burgers", date: evening });
+    expect(bot.estimator.suggestions.at(-1)!.budget).toEqual({ calories: 1800, protein_g: 120 });
+
+    // The next day the shake is still to come.
+    await bot.send({ text: "/suggest bastard burgers", date: evening + 24 * 60 * 60 });
+    expect(bot.estimator.suggestions.at(-1)!.budget).toEqual({ calories: 1800, protein_g: 120 });
   });
 
   it("follows /plan and the daily saved meals", async () => {

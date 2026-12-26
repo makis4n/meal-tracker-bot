@@ -44,7 +44,7 @@ describe("joining with the password", () => {
 
     expect(await members()).toEqual([{ user_id: FRIEND, name: "Anna (@anna_k)" }]);
     expect(sentTo(FRIEND)).toHaveLength(1);
-    expect(sentTo(FRIEND)[0]).toMatch(/^You're in\.\n\n<b>Log a meal<\/b>/);
+    expect(sentTo(FRIEND)[0]).toMatch(/^You're in\.\n\nNew here\? Send \/targets first .+\n\n<b>Log a meal<\/b>/);
     expect(sentTo(FRIEND)[0]).not.toContain("/users");
     expect(telegram.sent.find((m) => m.chatId === FRIEND)?.html).toBe(true);
     expect(sentTo(OWNER)).toEqual([

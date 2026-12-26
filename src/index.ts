@@ -16,7 +16,7 @@ import { formatDaySummary } from "./format";
 import { handleUpdate, type Deps } from "./handler";
 import { secretsMatch } from "./secret";
 import { createTelegramApi, type TelegramUpdate } from "./telegram";
-import { localDate, localMinutes } from "./time";
+import { localDate, localMinutes, mealDate } from "./time";
 
 const RETENTION_SECONDS = 7 * 24 * 60 * 60;
 const FALLBACK_SUMMARY_HOUR = 22;
@@ -109,7 +109,8 @@ async function sendDailySummaries(env: AppEnv, now: Date): Promise<void> {
 async function sendDailySummary(env: AppEnv, chatId: number, now: Date): Promise<void> {
   const settings = await getChatSettings(env.DB, chatId);
   if (settings?.summary_enabled === 0) return;
-  const today = localDate(Math.floor(now.getTime() / 1000), env.TIMEZONE);
+  const seconds = Math.floor(now.getTime() / 1000);
+  const today = localDate(seconds, env.TIMEZONE);
   if (settings?.last_summary_date === today) return;
   const late =
     localMinutes(now, env.TIMEZONE) - (settings?.summary_minutes ?? defaultSummaryMinutes(env));
@@ -119,12 +120,14 @@ async function sendDailySummary(env: AppEnv, chatId: number, now: Date): Promise
   await markSummaryHandled(env.DB, chatId, today);
   if (late > SUMMARY_CATCH_UP_MINUTES) return;
 
-  const meals = await mealsForDate(env.DB, chatId, today);
+  // A summary set for after midnight is about the day that has just ended.
+  const day = mealDate(seconds, env.TIMEZONE);
+  const meals = await mealsForDate(env.DB, chatId, day);
   if (meals.length === 0) return;
 
   const summary = formatDaySummary(
     meals,
-    await totalsForDate(env.DB, chatId, today),
+    await totalsForDate(env.DB, chatId, day),
     await getTargets(env.DB, chatId),
   );
   await createTelegramApi(env.TELEGRAM_BOT_TOKEN).sendMessage(chatId, summary);

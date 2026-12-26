@@ -111,24 +111,44 @@ export function mealAim(
   };
 }
 
+/** Calories to suggest when little or nothing is left of the day's target. */
+export const LIGHT_MEAL_CALORIES = 300;
+
+/** What a meal eaten out now should come to. */
+export interface MealBudget {
+  budget: PortionAim;
+  /** Set when the budget is a light meal because this many calories (or fewer than 0) are left. */
+  lightBecauseLeft: number | null;
+}
+
 /**
- * What a meal eaten out now should come to: the aim for one main meal, with its calories
- * lowered to what is left today when that is less.
+ * What a meal eaten out now should come to.
  *
- * @param aim The aim for one main meal, or null.
- * @param calorieTarget The daily calorie target, or null.
- * @param loggedCalories Calories logged today.
- * @returns The budget, or null if there is no aim. The calories stay those of the aim when
- *   nothing is left today.
+ * @param input.aim The aim for one main meal, or null.
+ * @param input.left What is left of today's targets, less the daily meals still to be had.
+ * @param input.isLastMeal Whether no other main meal is expected today.
+ * @returns The aim for one main meal, lowered to the calories left if those are fewer. For the
+ *   last meal it is all that is left. With less than a light meal left it is a light meal. Null
+ *   without an aim.
  */
-export function mealBudget(
-  aim: PortionAim | null,
-  calorieTarget: number | null,
-  loggedCalories: number,
-): PortionAim | null {
-  if (!aim || calorieTarget === null) return aim;
-  const left = calorieTarget - loggedCalories;
-  return left > 0 && left < aim.calories ? { calories: left, protein_g: aim.protein_g } : aim;
+export function mealBudget(input: {
+  aim: PortionAim | null;
+  left: PortionAim;
+  isLastMeal: boolean;
+}): MealBudget | null {
+  const { aim, left, isLastMeal } = input;
+  if (!aim) return null;
+  const calories = Math.round(left.calories);
+  const protein_g = Math.max(0, Math.round(left.protein_g));
+  if (calories < LIGHT_MEAL_CALORIES) {
+    const light = { calories: LIGHT_MEAL_CALORIES, protein_g: Math.min(aim.protein_g, protein_g) };
+    return { budget: light, lightBecauseLeft: calories };
+  }
+  if (isLastMeal) return { budget: { calories, protein_g }, lightBecauseLeft: null };
+  return {
+    budget: { calories: Math.min(aim.calories, calories), protein_g: aim.protein_g },
+    lightBecauseLeft: null,
+  };
 }
 
 /** How far off its aim, as a fraction, a portion may be before it counts as missing it. */

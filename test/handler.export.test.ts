@@ -73,16 +73,16 @@ describe("/export", () => {
 
   it("limits the export to a number of days, counting today", async () => {
     const bot = createBot();
-    await log(bot, "Too old", 100, 1, "2026-12-18T22:59:00Z");
-    // Midnight in Stockholm, so already the 19th there.
-    await log(bot, "First day", 200, 2, "2026-12-18T23:00:00Z");
+    await log(bot, "Too old", 100, 1, "2026-12-19T02:59:00Z");
+    // 04:00 in Stockholm, when a new day starts.
+    await log(bot, "First day", 200, 2, "2026-12-19T03:00:00Z");
     await log(bot, "Today", 300, 3, "2026-12-21T07:00:00Z");
 
     await bot.send({ text: "/export 3" });
 
     expect(linesOf(bot.telegram.documents[0]?.content)).toEqual([
       MEALS_HEADER,
-      '2026-12-19,00:00,"First day",200,2,60,20',
+      '2026-12-19,04:00,"First day",200,2,60,20',
       '2026-12-21,08:00,"Today",300,3,60,20',
     ]);
     expect(linesOf(bot.telegram.documents[1]?.content)).toHaveLength(3);
@@ -205,7 +205,8 @@ describe("buildExport", () => {
     );
 
     expect(linesOf(mealsFile.content).slice(1)).toEqual([
-      '2026-12-20,12:00,"Lunch",500,30,0,0',
+      // Logged the day after, so the time says nothing about when it was eaten.
+      '2026-12-20,,"Lunch",500,30,0,0',
       '2026-12-21,12:00,"Lunch",500,30,,',
       '2026-12-21,12:00,"Lunch",500,30,60,20',
     ]);

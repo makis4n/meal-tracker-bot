@@ -19,7 +19,8 @@ const FAILED = "Couldn't estimate that. Try again, or describe it in more detail
 const UNREADABLE = "I can't read that file. Send it as a photo instead.";
 const IN_CAPTION =
   "Only /check works as a photo caption. Send other commands as text.";
-const REPLY_HINT = 'Send "log it" to log that meal, or /check to check another.';
+const REPLY_HINT =
+  'Send "log it" to log that meal, say what to change in it, or /check another.';
 
 const photo = [{ file_id: "p1", width: 800, height: 600 }];
 const image = { base64: "AQID", mediaType: "image/png" };
@@ -117,8 +118,8 @@ describe("/check as text", () => {
   it("adds only what is logged on the message's local date", async () => {
     const bot = createBot();
     await log(bot, "Yesterday", 800, 30, "2026-12-21T11:00:00Z");
-    // 00:30 on the 22nd in Stockholm, though still the 21st in UTC.
-    await log(bot, "Night snack", 200, 10, "2026-12-21T23:30:00Z");
+    // 04:30 on the 22nd in Stockholm.
+    await log(bot, "Early snack", 200, 10, "2026-12-22T03:30:00Z");
     bot.estimator.willReturn(estimateOf("Burger", 650, 45));
 
     await bot.send({ text: "/check burger", date: at("2026-12-22T11:00:00Z") });
@@ -193,36 +194,73 @@ describe("after a /check", () => {
   it.each([
     ["the check answer", 1001],
     ["the /check message", 2],
-  ])("does not treat a reply to %s as a correction", async (_label, target) => {
+  ])("changes the check on a reply to %s, and logs it as last shown", async (_label, target) => {
     const bot = await checkedAfterLunch();
     const before = await meals();
+    bot.estimator.willReturn(estimateOf("Burger, no fries", 450, 40));
 
     await bot.send({ text: "no fries", reply_to_message: bot.replyTo(target) });
 
+    expect(bot.estimator.revisions).toMatchObject([
+      { previous: { description: "Burger" }, correction: "no fries" },
+    ]);
+    expect(bot.telegram.lastText).toContain("Burger, no fries: 450 kcal");
+    expect(bot.telegram.lastText).toContain("Not logged. Today with it: 1,350 kcal");
+    expect(await meals()).toEqual(before);
+
+    await bot.send({ text: "log it" });
+    expect((await meals()).at(-1)).toMatchObject({
+      description: "Burger, no fries",
+      user_text: "burger; no fries",
+    });
+  });
+
+  it("keeps the check when a reply to it makes no sense", async () => {
+    const bot = await checkedAfterLunch();
+    bot.estimator.willReturn(notAMeal);
+
+    await bot.send({ text: "hello", reply_to_message: bot.replyTo(1001) });
     expect(bot.telegram.lastText).toBe(REPLY_HINT);
-    expect(bot.estimator.revisions).toEqual([]);
+
+    await bot.send({ text: "log it" });
+    expect((await meals()).at(-1)).toMatchObject({ description: "Burger" });
+  });
+
+  it("changes the check on a plain message about it", async () => {
+    const bot = await checkedAfterLunch();
+    const before = await meals();
+    bot.estimator.willInterpret({
+      target: "previous_meal",
+      estimate: estimateOf("Double burger", 900, 75),
+    });
+
+    await bot.send({ text: "double patty instead" });
+
+    expect(bot.estimator.interpretations).toMatchObject([
+      { text: "double patty instead", previous: { description: "Burger" }, checked: true },
+    ]);
+    expect(bot.telegram.lastText).toContain("Double burger: 900 kcal");
+    expect(bot.telegram.lastText).toContain("Not logged.");
     expect(await meals()).toEqual(before);
   });
 
   it("does not offer a plain message after a check as a correction of the earlier meal", async () => {
     const bot = await checkedAfterLunch();
     const before = await meals();
-    bot.estimator.willReturn(notAMeal);
+    bot.estimator.willInterpret({ target: "new_meal", estimate: notAMeal });
 
     await bot.send({ text: "without fries" });
 
-    expect(bot.estimator.interpretations).toEqual([]);
-    expect(bot.estimator.estimates.at(-1)).toEqual({ text: "without fries" });
+    expect(bot.estimator.interpretations).toMatchObject([{ previous: { description: "Burger" } }]);
     expect(await meals()).toEqual(before);
   });
 
   it("logs a meal described after a check as a new meal", async () => {
     const bot = await checkedAfterLunch();
-    bot.estimator.willReturn(estimateOf("Apple", 80, 0));
+    bot.estimator.willInterpret({ target: "new_meal", estimate: estimateOf("Apple", 80, 0) });
 
     await bot.send({ text: "an apple" });
 
-    expect(bot.estimator.interpretations).toEqual([]);
     expect((await meals()).map((m) => m.description)).toEqual(["Lunch", "Apple"]);
   });
 
@@ -248,15 +286,17 @@ describe("after a /check", () => {
 
   it("offers messages to the last meal again once a meal is logged after the check", async () => {
     const bot = await checkedAfterLunch();
-    bot.estimator.willReturn(estimateOf("Apple", 80, 0));
+    bot.estimator.willInterpret({ target: "new_meal", estimate: estimateOf("Apple", 80, 0) });
     await bot.send({ text: "an apple" });
     bot.estimator.willInterpret({ target: "previous_meal", estimate: estimateOf("Big apple", 120, 0) });
 
     await bot.send({ text: "it was a big one" });
 
-    expect(bot.estimator.interpretations).toMatchObject([
-      { text: "it was a big one", previous: { description: "Apple" } },
-    ]);
+    expect(bot.estimator.interpretations.at(-1)).toMatchObject({
+      text: "it was a big one",
+      previous: { description: "Apple" },
+    });
+    expect(bot.estimator.interpretations.at(-1)).not.toHaveProperty("checked");
   });
 });
 

@@ -3,6 +3,7 @@ import {
   isLogRequest,
   normaliseMealName,
   parseCommand,
+  parseGoalNumbers,
   parseMultiple,
   parseMealNumber,
   parseOptionChoice,
@@ -13,6 +14,7 @@ import {
   formatRecipeChangeReply,
   formatSuggestions,
   formatTotalsLine,
+  formatWeightTrend,
   formatWeek,
   helpText,
 } from "../src/format";
@@ -24,14 +26,8 @@ import {
   type Recipe,
   readStoredRecipe,
 } from "../src/recipe";
-import {
-  addDays,
-  formatClock,
-  localDate,
-  localHour,
-  localMinutes,
-  parseClock,
-} from "../src/time";
+import { addDays, formatClock, localDate, localHour, localMinutes, parseClock, describeInstant, mealDate } from "../src/time";
+import { weightTrend } from "../src/weight";
 import { sourceUrl } from "../src/estimate";
 import type { Suggestions } from "../src/suggest";
 import { at } from "./helpers";
@@ -469,22 +465,46 @@ describe("mealAim", () => {
 
 describe("mealBudget", () => {
   const AIM = { calories: 650, protein_g: 50 };
+  const budget = (calories: number, protein_g: number, isLastMeal: boolean) =>
+    mealBudget({ aim: AIM, left: { calories, protein_g }, isLastMeal });
 
   it.each([
-    ["nothing is logged", 1950, 0, 650],
-    ["more than the aim is left", 1950, 1299, 650],
-    ["exactly the aim is left", 1950, 1300, 650],
-    ["less than the aim is left", 1950, 1500, 450],
-    ["1 kcal is left", 1950, 1949, 1],
-    ["nothing is left", 1950, 1950, 650],
-    ["the target is passed", 1950, 2100, 650],
-    ["there is no calorie target", null, 1500, 650],
-  ])("gives the right calories when %s", (_label, target, logged, calories) => {
-    expect(mealBudget(AIM, target, logged)).toEqual({ calories, protein_g: 50 });
+    ["plenty is left", 1950, 650],
+    ["exactly the aim is left", 650, 650],
+    ["less than the aim is left", 450, 450],
+    ["just a light meal is left", 300, 300],
+  ])("is the aim, or the calories left if fewer, before the last meal when %s", (_label, left, calories) => {
+    expect(budget(left, 100, false)).toEqual({
+      budget: { calories, protein_g: 50 },
+      lightBecauseLeft: null,
+    });
   });
 
-  it("gives no budget without an aim", () => {
-    expect(mealBudget(null, 1950, 0)).toBeNull();
+  it("is all that is left for the last meal", () => {
+    expect(budget(1800.4, 134.6, true)).toEqual({
+      budget: { calories: 1800, protein_g: 135 },
+      lightBecauseLeft: null,
+    });
+    expect(budget(400, -5, true)?.budget).toEqual({ calories: 400, protein_g: 0 });
+  });
+
+  it.each([
+    [299, 20, 20],
+    [0, 80, 50],
+    [-400, -10, 0],
+  ])("is a light meal with %i kcal left", (left, protein, protein_g) => {
+    for (const isLastMeal of [true, false]) {
+      expect(budget(left, protein, isLastMeal)).toEqual({
+        budget: { calories: 300, protein_g },
+        lightBecauseLeft: left,
+      });
+    }
+  });
+
+  it("is nothing without an aim", () => {
+    expect(
+      mealBudget({ aim: null, left: { calories: 900, protein_g: 50 }, isLastMeal: true }),
+    ).toBeNull();
   });
 });
 
@@ -744,4 +764,78 @@ describe("parseMultiple", () => {
       expect(parseMultiple(text)).toBeNull();
     },
   );
+});
+
+describe("mealDate", () => {
+  it.each([
+    ["00:20, the evening before", "2026-12-17T23:20:00Z", "2026-12-17"],
+    ["03:59, the evening before", "2026-12-18T02:59:59Z", "2026-12-17"],
+    ["04:00, a new day", "2026-12-18T03:00:00Z", "2026-12-18"],
+    ["23:59, the same day", "2026-12-18T22:59:00Z", "2026-12-18"],
+    ["03:30 in summer", "2027-06-21T01:30:00Z", "2027-06-20"],
+    ["new year's night", "2027-01-01T00:30:00Z", "2026-12-31"],
+    // Clocks go from 02:00 to 03:00.
+    ["03:30 after the change to summer time", "2027-03-28T01:30:00Z", "2027-03-27"],
+  ])("puts %s on the right day", (_label, iso, date) => {
+    expect(mealDate(Date.parse(iso) / 1000, "Europe/Stockholm")).toBe(date);
+  });
+});
+
+describe("describeInstant", () => {
+  it("names the weekday, date and local time", () => {
+    expect(describeInstant(Date.parse("2026-12-18T08:05:00Z") / 1000, "Europe/Stockholm")).toBe(
+      "Friday 18 December 2026 at 09:05",
+    );
+  });
+});
+
+describe("parseGoalNumbers", () => {
+  it.each([
+    ["1950 150", [1950, 150]],
+    ["2,200 165", [2200, 165]],
+    ["2.200 165", [2200, 165]],
+    ["2 200 165", [2200, 165]],
+    ["2200kcal 165g", [2200, 165]],
+    ["2,200 kcal, 165 g protein", [2200, 165]],
+    ["2200/165", [2200, 165]],
+    ["2200", [2200]],
+    ["2200 165 200 65", [2200, 165, 200, 65]],
+    ["500 10", [500, 10]],
+    ["10,000 500", [10000, 500]],
+  ])("reads %j", (text, numbers) => {
+    expect(parseGoalNumbers(text)).toEqual(numbers);
+  });
+
+  it.each(["abc 150", "2200 lots", "2200.5 150", "-2200 150", ""])("does not read %j", (text) => {
+    expect(parseGoalNumbers(text)).toBeNull();
+  });
+});
+
+describe("weightTrend", () => {
+  const TODAY = "2026-12-21";
+  const on = (day: number, kg: number) => ({
+    local_date: `2026-12-${String(day).padStart(2, "0")}`,
+    kg,
+  });
+
+  it("averages the last seven days and compares them with the seven before", () => {
+    const entries = [on(8, 83), on(10, 82.4), on(14, 82), on(15, 81.6), on(18, 82), on(21, 81.1)];
+
+    expect(weightTrend(entries, TODAY)).toEqual({ average: 81.6, change: -0.9 });
+    expect(formatWeightTrend({ average: 81.6, change: -0.9 })).toBe(
+      "Weight, 7-day average: 81.6 kg, down 0.9 kg from the week before.",
+    );
+  });
+
+  it("makes no comparison with fewer than three entries the week before", () => {
+    const entries = [on(13, 90), on(14, 90), on(15, 81), on(16, 81), on(17, 81)];
+
+    expect(weightTrend(entries, TODAY)).toEqual({ average: 81, change: null });
+    expect(formatWeightTrend({ average: 81, change: null })).toBe("Weight, 7-day average: 81 kg.");
+    expect(formatWeightTrend({ average: 81, change: 0 })).toContain("the same as the week before");
+  });
+
+  it("is nothing with fewer than three entries this week", () => {
+    expect(weightTrend([on(14, 80), on(20, 80), on(21, 80)], TODAY)).toBeNull();
+  });
 });

@@ -16,6 +16,7 @@ import {
 } from "./helpers";
 
 const GOAL_USAGE = "Usage: /goal 1950 150 (500-10,000 kcal, 10-500 g protein)";
+const GOAL_RANGE = "Calories can be 500 to 10,000 and protein 10 to 500 g. Nothing was changed.";
 const targets = () => rows("SELECT calories, protein_g FROM targets");
 
 /** Values for a saved meal written straight to the database. */
@@ -116,29 +117,41 @@ describe("/goal", () => {
   });
 
   it.each([
-    "abc 150",
-    "2200 lots",
-    "2200.5 150",
-    "-2200 150",
-    "499 150",
-    "10001 150",
-    "2200 9",
-    "2200 501",
-    "2200 150 70",
-    "2200",
-  ])("rejects '/goal %s' with the usage line and keeps the old targets", async (args) => {
+    ["abc 150", GOAL_USAGE],
+    ["2200 lots", GOAL_USAGE],
+    ["2200.5 150", GOAL_USAGE],
+    ["-2200 150", GOAL_USAGE],
+    ["499 150", GOAL_RANGE],
+    ["10001 150", GOAL_RANGE],
+    ["2200 9", GOAL_RANGE],
+    ["2200 501", GOAL_RANGE],
+    ["499", GOAL_RANGE],
+    ["2200 150 70", "Only calories and protein can have targets, for example /goal 2200 165."],
+  ])("says what is wrong with '/goal %s' and keeps the old targets", async (args, answer) => {
     const { send, telegram } = createBot();
     await send({ text: "/goal 1800 100" });
 
     await send({ text: `/goal ${args}` });
 
-    expect(telegram.lastText).toBe(GOAL_USAGE);
+    expect(telegram.lastText).toBe(answer);
     expect(await targets()).toEqual([{ calories: 1800, protein_g: 100 }]);
+  });
+
+  it("changes only the calories when given alone, and asks for protein when there is none", async () => {
+    const { send, telegram } = createBot();
+
+    await send({ text: "/goal 2200" });
+    expect(telegram.lastText).toBe("Add protein too, for example /goal 2200 150.");
+    expect(await targets()).toEqual([]);
+
+    await send({ text: "/goal 2,200 kcal 165 g" });
+    await send({ text: "/goal 2100" });
+    expect(await targets()).toEqual([{ calories: 2100, protein_g: 165 }]);
   });
 });
 
 describe("/undo with a number from /today", () => {
-  const USAGE = "Usage: /undo undoes the last correction, or removes the last meal. /undo 2 removes meal 2 in /today.";
+  const USAGE = "Usage: /undo undoes the last correction, or removes the last meal. /undo 2 removes meal 2 in /today, /undo yesterday 2 in /yesterday.";
 
   /** Breakfast, lunch and dinner today, logged in that order. */
   async function threeMeals() {

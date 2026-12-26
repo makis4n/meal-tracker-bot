@@ -9,6 +9,7 @@ import {
   parseMealNumber,
   parseOptionChoice,
   parseWeight,
+  parseGoalNumbers,
   parseMultiple,
 } from "./commands";
 import * as store from "./db";
@@ -18,8 +19,9 @@ import {
   type Estimator,
   type MealEstimate,
   type Remembering,
+  type MealAnswer,
 } from "./estimate";
-import { buildExport, parseExportDays } from "./export";
+import { buildExport, buildWeightExport, parseExportDays } from "./export";
 import {
   formatCheckReply,
   formatCorrectionUndone,
@@ -41,6 +43,7 @@ import {
   formatTotalsLine,
   formatWeek,
   formatWeightLogged,
+  formatWeightTrend,
   helpText,
   shownOptions,
   type MemorySection,
@@ -53,6 +56,7 @@ import {
   aimError,
   mealAim,
   mealBudget,
+  type MealBudget,
   portionRecipe,
   type MealAim,
   type PortionAim,
@@ -62,9 +66,18 @@ import {
   readStoredRecipe,
 } from "./recipe";
 import type { Suggestions } from "./suggest";
-import { suggestTargets } from "./targets";
+import { MISSING_GOAL, suggestTargets } from "./targets";
 import type { TelegramApi, TelegramMessage, TelegramUpdate } from "./telegram";
-import { addDays, formatClock, localDate, localMinutes, parseClock } from "./time";
+import {
+  addDays,
+  describeInstant,
+  formatClock,
+  localDate,
+  localMinutes,
+  mealDate,
+  parseClock,
+} from "./time";
+import { weightTrend } from "./weight";
 
 export interface Deps {
   db: D1Database;
@@ -106,7 +119,8 @@ const CORRECTION_FAILED = "Couldn't apply that correction. Reply again to retry.
 const NO_MEAL_TO_CORRECT =
   "That isn't a logged meal. To log something new, send it without replying.";
 const ALREADY_LOGGED = "That one is already logged.";
-const CHECK_REPLY_HINT = 'Send "log it" to log that meal, or /check to check another.';
+const CHECK_REPLY_HINT =
+  'Send "log it" to log that meal, say what to change in it, or /check another.';
 // How long the bot waits for the answer to its question about body details.
 const BODY_ANSWER_WINDOW_SECONDS = 10 * 60;
 const BODY_ASK = [
@@ -117,6 +131,10 @@ const BODY_READY = "Send /targets for suggested daily targets.";
 const NOTHING_TO_LOG = "Nothing to log. Describe what you ate, or /check a meal first.";
 const WHICH_OPTION = "Which one? Send its number.";
 const OPTION_REPLY_HINT = "To log one of these, send its number.";
+const CANNOT_LISTEN = "I can't listen to or watch that. Type what you ate, or send a photo.";
+const EDIT_NOT_FOLLOWED = "I can't follow edits to that message. Send it again as a new one.";
+// From this time on, the next main meal is taken to be the day's last.
+const LAST_MEAL_FROM_MINUTES = 17 * 60;
 const UNREADABLE_FILE = "I can't read that file. Send it as a photo instead.";
 const CHECK_USAGE = "Usage: /check mcspicy meal upsize, or send a photo with /check as its caption.";
 const SUGGEST_USAGE = "Usage: /suggest mcdonalds";
@@ -131,10 +149,12 @@ const SUMMARY_USAGE = "Usage: /summary 2300 sets the time. /summary turns it off
 const EXPORT_USAGE = "Usage: /export sends every meal. /export 30 sends the last 30 days.";
 const EXPORT_FAILED = "Couldn't send the export. Try again.";
 const GOAL_USAGE = "Usage: /goal 1950 150 (500-10,000 kcal, 10-500 g protein)";
+const GOAL_RANGE = "Calories can be 500 to 10,000 and protein 10 to 500 g. Nothing was changed.";
+const GOAL_TOO_MANY = "Only calories and protein can have targets, for example /goal 2200 165.";
 const SAVE_USAGE =
   "Usage: /save breakfast saves the last meal or recipe, or the one you reply to. Names are up to 40 characters, not just a number.";
 const UNDO_USAGE =
-  "Usage: /undo undoes the last correction, or removes the last meal. /undo 2 removes meal 2 in /today.";
+  "Usage: /undo undoes the last correction, or removes the last meal. /undo 2 removes meal 2 in /today, /undo yesterday 2 in /yesterday.";
 const FORGET_USAGE = "Usage: /forget breakfast, or its number in /meals";
 const RECIPE_USAGE =
   'Usage: /recipe japanese curry 840g chicken breast. You can add "4 portions" or "600 kcal each".';
@@ -160,7 +180,7 @@ const MAX_ALTERNATIVES = 3;
 const ADJUST_ONLY_WITHIN_MS = 30_000;
 const PLAN_USAGE = "Usage: /plan 3 sets your main meals a day (1 to 8). /plan shows your plan.";
 const DAILY_USAGE =
-  "Usage: /daily protein, or its number, marks or unmarks a saved meal you eat every day.";
+  "Usage: /daily oats, or its number, marks or unmarks a saved meal you eat every day.";
 // Main meals in a day for a chat that has not set a number with /plan.
 const DEFAULT_MAIN_MEALS = 3;
 const MEMORY_SECTIONS: readonly MemorySection[] = ["food", "place", "recipes", "body"];
@@ -184,35 +204,45 @@ const WEIGHT_COMPARE_DAYS = 14;
  *   failures are reported to the chat instead.
  */
 export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<void> {
-  const message = update.message;
+  const isEdit = !update.message && update.edited_message !== undefined;
+  const edited = update.edited_message;
+  const message =
+    update.message ?? (edited && { ...edited, date: edited.edit_date ?? edited.date });
   if (!message) return;
   const chatId = message.chat.id;
   const command = message.text?.startsWith("/") ? parseCommand(message.text) : null;
 
   // Open to anyone so the owner can find the value for ALLOWED_USER_ID.
-  if (command?.name === "id" && message.from) {
+  if (command?.name === "id" && message.from && !isEdit) {
     await deps.telegram.sendMessage(chatId, `Your Telegram user ID is ${message.from.id}.`);
     return;
   }
 
   if (!message.from || message.chat.type !== "private") return;
   if (!isOwner(message, deps) && !(await store.isMember(deps.db, message.from.id))) {
-    await handleGuest(message, update.update_id, deps);
+    if (!isEdit) await handleGuest(message, update.update_id, deps);
     return;
   }
   if (!(await store.claimUpdate(deps.db, update.update_id, Math.floor(Date.now() / 1000)))) return;
-  if (await welcomeAgain(message, deps)) return;
+  if (!isEdit && (await welcomeAgain(message, deps))) return;
 
   // Everything below asks the model through an estimator that carries the owner's notes.
   const memory = await store.getMemory(deps.db, chatId);
   deps = {
     ...deps,
-    estimator: deps.estimator.withMemory({
-      food: memory?.food ?? "",
-      place: memory?.place ?? "",
-      recipes: memory?.recipes ?? "",
-    }),
+    estimator: deps.estimator.withMemory(
+      {
+        food: memory?.food ?? "",
+        place: memory?.place ?? "",
+        recipes: memory?.recipes ?? "",
+      },
+      describeInstant(message.date, deps.config.timeZone),
+    ),
   };
+  if (isEdit) {
+    await handleEdit(message, deps);
+    return;
+  }
 
   // The bot may have just asked for body details. Whatever comes next ends the waiting, and
   // if it is a plain message sent soon enough, it is taken as the answer.
@@ -301,7 +331,7 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
       const afterAside =
         asideAt !== null && asideAge >= 0 && asideAge <= FOLLOW_UP_WINDOW_SECONDS;
       if (afterAside) {
-        await logText(message.text, message, deps);
+        await handleAfterAside(message.text, message, deps);
       } else if (recipe && afterRecipe) {
         await routeAfterRecipe(recipe, message.text, message, deps);
       } else if (recent && age >= 0 && age <= FOLLOW_UP_WINDOW_SECONDS) {
@@ -337,7 +367,57 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
       else if (asksForFullRecipe(message.text)) await resendRecipe(recipe, message, deps);
       else await changeRecipe(recipe, message.text, message, deps);
     }
+  } else if (message.voice || message.audio || message.video || message.video_note) {
+    await reply(message, CANNOT_LISTEN, deps);
   }
+}
+
+/** Handle the edit of an earlier message: one about a meal corrects that meal. */
+async function handleEdit(message: TelegramMessage, deps: Deps): Promise<void> {
+  const text = (message.text ?? message.caption)?.trim();
+  if (!text) return;
+  const mealId = await store.findMealByMessage(deps.db, message.chat.id, message.message_id);
+  const meal = mealId === null ? null : await store.getMeal(deps.db, mealId);
+  if (!meal) {
+    await reply(message, EDIT_NOT_FOLLOWED, deps);
+    return;
+  }
+  // Telegram also reports edits that change nothing in the text.
+  if (meal.user_text?.trim() === text) return;
+  await correctMeal(meal, `I edited my message about this meal. It now says: ${text}`, message, deps);
+}
+
+/**
+ * Handle plain text sent after a /check or /suggest. After a check it may change what was
+ * checked ("double chicken"), which gives a new check. Anything else is a meal of its own.
+ */
+async function handleAfterAside(text: string, message: TelegramMessage, deps: Deps): Promise<void> {
+  const row = await store.getLatestAside(deps.db, message.chat.id);
+  const aside = row && row.meal_id === null ? readAside(row) : null;
+  if (!row || aside?.kind !== "check") {
+    await logText(text, message, deps);
+    return;
+  }
+  const result = await tryEstimate(message, deps, () =>
+    deps.estimator.interpret({
+      text,
+      previous: aside.estimate,
+      minutesAgo: Math.round((message.date - row.created_at) / 60),
+      checked: true,
+    }),
+  );
+  if (!result) return;
+  if (result.estimate.is_meal && result.target === "previous_meal") {
+    await showCheck(result.estimate, changedCheck(aside, text), message, deps);
+    return;
+  }
+  await logMeal(result.estimate, "text", text, message, deps);
+  if (result.estimate.is_meal) await learn("food", result.estimate.remember, message, deps);
+}
+
+/** What to log a check as after a change to it was asked for. */
+function changedCheck(check: CheckPayload, change: string): Pick<CheckPayload, "source" | "user_text"> {
+  return { source: check.source, user_text: [check.user_text, change].filter(Boolean).join("; ") };
 }
 
 /**
@@ -359,8 +439,15 @@ async function replyWithoutTarget(
       await reply(message, NO_MEAL_TO_CORRECT, deps);
     }
   } else if (aside.kind === "check") {
-    if (isLogRequest(text)) await logCheck(row, aside, message, deps);
-    else await reply(message, CHECK_REPLY_HINT, deps);
+    if (isLogRequest(text)) {
+      await logCheck(row, aside, message, deps);
+      return;
+    }
+    const estimate = await tryEstimate(message, deps, () =>
+      deps.estimator.revise(aside.estimate, text),
+    );
+    if (estimate?.is_meal) await showCheck(estimate, changedCheck(aside, text), message, deps);
+    else if (estimate) await reply(message, CHECK_REPLY_HINT, deps);
   } else {
     const choice = parseOptionChoice(text);
     if (choice !== null) await logOption(aside, choice, message, deps);
@@ -568,7 +655,7 @@ async function addPhotoToMeal(
   deps: Deps,
 ): Promise<void> {
   await showTyping(message, deps);
-  let answer: Remembering<MealEstimate> | null = null;
+  let answer: MealAnswer | null = null;
   try {
     answer = await estimatePhotos(fileIds, text, deps);
   } catch (error) {
@@ -579,7 +666,7 @@ async function addPhotoToMeal(
     await replyAbout(meal, PHOTO_NOT_ADDED, message, deps);
     return;
   }
-  const { remember: _, ...estimate } = answer;
+  const { remember: _remember, days_ago: _day, ...estimate } = answer;
   const values = mealValues(estimate);
   await store.updateMeal(deps.db, meal.id, values);
   await replyWithEstimate(meal.id, estimate, values, meal.local_date, message, deps, "photo");
@@ -676,7 +763,7 @@ async function sinceRecipe(
 ): Promise<{ meals: store.MealRow[]; checked: string | null }> {
   const { db, config } = deps;
   const chatId = message.chat.id;
-  const today = await store.mealsForDate(db, chatId, localDate(message.date, config.timeZone));
+  const today = await store.mealsForDate(db, chatId, mealDate(message.date, config.timeZone));
   const meals = today.filter((meal) => meal.logged_at > recipe.created_at).reverse();
   const row = await store.getLatestAside(db, chatId);
   const isLast =
@@ -790,16 +877,30 @@ async function handleCommand(
 ): Promise<void> {
   const { db, telegram, config } = deps;
   const chatId = message.chat.id;
-  const today = localDate(message.date, config.timeZone);
+  const today = mealDate(message.date, config.timeZone);
   const send = (text: string) => telegram.sendMessage(chatId, text);
 
   if (isOwner(message, deps) && (await handleOwnerCommand(command, message, deps))) return;
 
   switch (command?.name) {
     case "start":
-    case "help":
-      await telegram.sendMessage(chatId, helpText(), { html: true });
+    case "help": {
+      const isNew = command.name === "start" && (await store.getTargets(db, chatId)) === null;
+      await telegram.sendMessage(chatId, helpText(isNew), { html: true });
       return;
+    }
+    case "yesterday": {
+      const date = addDays(today, -1);
+      await send(
+        formatDaySummary(
+          await store.mealsForDate(db, chatId, date),
+          await store.totalsForDate(db, chatId, date),
+          await store.getTargets(db, chatId),
+          "Yesterday",
+        ),
+      );
+      return;
+    }
     case "today":
       await send(
         formatDaySummary(
@@ -817,7 +918,8 @@ async function handleCommand(
         const date = addDays(from, i);
         return { date, totals: byDate.get(date) ?? null };
       });
-      await send(formatWeek(days));
+      const weights = await store.weightsSince(db, chatId, addDays(today, 1 - WEIGHT_COMPARE_DAYS));
+      await send(formatWeek(days, weightTrend(weights, today)));
       return;
     }
     case "export": {
@@ -828,12 +930,17 @@ async function handleCommand(
       }
       const from = days === "all" ? null : addDays(today, 1 - days);
       const meals = await store.mealsSince(db, chatId, from);
-      if (meals.length === 0) {
+      const weights = await store.weightsSince(db, chatId, from ?? "");
+      if (meals.length === 0 && weights.length === 0) {
         await send(from ? `No meals logged since ${formatDateLabel(from)}.` : "No meals logged yet.");
         return;
       }
+      const files = [
+        ...(meals.length > 0 ? buildExport(meals, config.timeZone) : []),
+        ...(weights.length > 0 ? [buildWeightExport(weights)] : []),
+      ];
       try {
-        for (const { name, caption, content } of buildExport(meals, config.timeZone)) {
+        for (const { name, caption, content } of files) {
           await telegram.sendDocument(chatId, { name, content, mediaType: "text/csv" }, caption);
         }
       } catch (error) {
@@ -845,7 +952,13 @@ async function handleCommand(
     case "undo": {
       const removedLine = (meal: store.MealRow) =>
         `Removed: ${meal.description} (${Math.round(meal.calories)} kcal, ${meal.protein_g} g protein).`;
-      const [arg, ...rest] = command.args;
+      const isYesterday = command.args[0]?.toLowerCase() === "yesterday";
+      const [arg, ...rest] = isYesterday ? command.args.slice(1) : command.args;
+      if (isYesterday && arg === undefined) {
+        await send(UNDO_USAGE);
+        return;
+      }
+      const day = isYesterday ? addDays(today, -1) : today;
       if (arg === undefined && (await undoLastCorrection(message, deps))) return;
       if (arg !== undefined) {
         // A number is a place in today's /today list.
@@ -854,9 +967,10 @@ async function handleCommand(
           await send(UNDO_USAGE);
           return;
         }
-        const meal = (await store.mealsForDate(db, chatId, today))[place - 1];
+        const meal = (await store.mealsForDate(db, chatId, day))[place - 1];
         if (!meal) {
-          await send(`No meal number ${place} today. Send /today for the list.`);
+          const name = isYesterday ? "yesterday" : "today";
+          await send(`No meal number ${place} ${name}. Send /${name} for the list.`);
           return;
         }
         await store.deleteMeal(db, meal.id);
@@ -864,9 +978,10 @@ async function handleCommand(
         await send(
           `${removedLine(meal)}\n\n` +
             formatDaySummary(
-              await store.mealsForDate(db, chatId, today),
-              await store.totalsForDate(db, chatId, today),
+              await store.mealsForDate(db, chatId, day),
+              await store.totalsForDate(db, chatId, day),
               await store.getTargets(db, chatId),
+              isYesterday ? "Yesterday" : "Today",
             ),
         );
         return;
@@ -1030,20 +1145,24 @@ async function handleCommand(
         );
         return;
       }
-      const [calories, protein, ...rest] = command.args.map((arg) =>
-        /^\d+$/.test(arg) ? Number(arg) : NaN,
-      );
-      // Written as positive range checks so that NaN and undefined fail them.
-      const valid =
-        rest.length === 0 &&
-        calories !== undefined &&
-        calories >= 500 &&
-        calories <= 10000 &&
-        protein !== undefined &&
-        protein >= 10 &&
-        protein <= 500;
-      if (!valid) {
+      const numbers = parseGoalNumbers(afterCommand(message.text ?? ""));
+      if (!numbers) {
         await send(GOAL_USAGE);
+        return;
+      }
+      if (numbers.length > 2) {
+        await send(GOAL_TOO_MANY);
+        return;
+      }
+      // Calories alone keep the protein target there is.
+      const current = (await store.getTargets(db, chatId))?.protein_g;
+      const [calories = NaN, protein = current] = numbers;
+      if (protein == null) {
+        await send(`Add protein too, for example /goal ${numbers[0]} 150.`);
+        return;
+      }
+      if (!(calories >= 500 && calories <= 10000 && protein >= 10 && protein <= 500)) {
+        await send(GOAL_RANGE);
         return;
       }
       await store.setTargets(db, chatId, calories, protein);
@@ -1075,12 +1194,13 @@ async function handleCommand(
       // One summary a day: if today's time has already been handled, or the new time has
       // already passed, the new time first applies tomorrow.
       const nowMinutes = localMinutes(new Date(message.date * 1000), config.timeZone);
-      const sendsToday = settings?.last_summary_date !== today && minutes > nowMinutes;
+      const calendarDay = localDate(message.date, config.timeZone);
+      const sendsToday = settings?.last_summary_date !== calendarDay && minutes > nowMinutes;
       await store.setSummaryTime(
         db,
         chatId,
         minutes,
-        sendsToday ? (settings?.last_summary_date ?? null) : today,
+        sendsToday ? (settings?.last_summary_date ?? null) : calendarDay,
       );
       await send(
         `Daily summary set to ${formatClock(minutes)}${sendsToday ? "" : ", starting tomorrow"}.`,
@@ -1126,13 +1246,22 @@ async function handleCommand(
       return;
     }
     case "weight": {
+      // A weigh-in is dated by the calendar: one at three in the morning is that morning's.
+      const date = localDate(message.date, config.timeZone);
       const arg = afterCommand(message.text ?? "");
       if (!arg) {
         const latest = await store.latestWeight(db, chatId);
+        if (!latest) {
+          await send(NO_WEIGHT);
+          return;
+        }
+        const recent = await store.weightsSince(db, chatId, addDays(date, 1 - WEIGHT_COMPARE_DAYS));
+        const trend = weightTrend(recent, date);
         await send(
-          latest
-            ? `Latest weight: ${latest.kg} kg (${formatDateLabel(latest.local_date)}).`
-            : NO_WEIGHT,
+          [
+            `Latest weight: ${latest.kg} kg (${formatDateLabel(latest.local_date)}).`,
+            ...(trend ? [formatWeightTrend(trend)] : []),
+          ].join("\n"),
         );
         return;
       }
@@ -1141,10 +1270,11 @@ async function handleCommand(
         await send(WEIGHT_USAGE);
         return;
       }
-      await store.setWeight(db, chatId, today, kg);
-      const recent = await store.weightsSince(db, chatId, addDays(today, 1 - WEIGHT_COMPARE_DAYS));
-      const previous = recent.filter((entry) => entry.local_date < today).at(-1) ?? null;
-      await send(formatWeightLogged(kg, previous));
+      await store.setWeight(db, chatId, date, kg);
+      const recent = await store.weightsSince(db, chatId, addDays(date, 1 - WEIGHT_COMPARE_DAYS));
+      const previous = recent.filter((entry) => entry.local_date < date).at(-1) ?? null;
+      const trend = weightTrend(recent, date);
+      await send([formatWeightLogged(kg, previous), ...(trend ? [formatWeightTrend(trend)] : [])].join("\n"));
       return;
     }
     case "targets": {
@@ -1257,13 +1387,15 @@ const NO_BODY_DETAILS: Body = {
 /**
  * Whether a read states a detail that the earlier one lacked.
  *
- * With an earlier read the bot has asked for particular details, and the goal is never one of
- * them, so a goal alone does not count: "protein shake, trying to gain" is a meal.
+ * With an earlier read the bot has asked for particular details. A goal alone counts only if it
+ * was all that was missing: otherwise "protein shake, trying to gain" is a meal.
  */
 function addsDetail(before: Body | null, after: Body): boolean {
   const earlier = before ?? NO_BODY_DETAILS;
+  const onlyGoalMissing =
+    before !== null && suggestTargets(before, null).missing?.join() === MISSING_GOAL;
   return (Object.keys(NO_BODY_DETAILS) as (keyof Body)[])
-    .filter((key) => before === null || key !== "goal")
+    .filter((key) => key !== "goal" || onlyGoalMissing || before === null)
     .some((key) => earlier[key] === NO_BODY_DETAILS[key] && after[key] !== NO_BODY_DETAILS[key]);
 }
 
@@ -1361,7 +1493,7 @@ async function estimatePhotos(
   fileIds: string[],
   text: string | undefined,
   deps: Deps,
-): Promise<Remembering<MealEstimate>> {
+): Promise<MealAnswer> {
   const images = await Promise.all(fileIds.map((fileId) => downloadImage(fileId, deps)));
   return deps.estimator.estimate(text ? { images, text } : { images });
 }
@@ -1404,7 +1536,7 @@ async function undoLastCorrection(message: TelegramMessage, deps: Deps): Promise
   const next = await nextUndo(chatId, deps);
   const text = formatCorrectionUndone({
     meal,
-    dayLabel: dayLabel(meal.local_date, localDate(message.date, config.timeZone)),
+    dayLabel: dayLabel(meal.local_date, mealDate(message.date, config.timeZone)),
     totals: await store.totalsForDate(db, chatId, meal.local_date),
     targets: await store.getTargets(db, chatId),
     next: next && { kind: next.kind, description: next.meal.description },
@@ -1456,7 +1588,7 @@ async function checkMeal(
   message: TelegramMessage,
   deps: Deps,
   logAs: Pick<CheckPayload, "source" | "user_text">,
-  run: () => Promise<Remembering<MealEstimate>>,
+  run: () => Promise<MealAnswer>,
 ): Promise<void> {
   await store.markAside(deps.db, message.chat.id, message.date);
   const answer = await tryEstimate(message, deps, run);
@@ -1465,10 +1597,22 @@ async function checkMeal(
     if (answer) await reply(message, NOT_A_MEAL, deps);
     return;
   }
-  // Kept out of the stored estimate: it is not part of the meal.
-  const { remember, ...estimate } = answer;
+  await showCheck(answer, logAs, message, deps);
+  if (logAs.user_text) await learn("food", answer.remember, message, deps);
+}
+
+/** Reply with a checked meal and keep it, so that it can be logged as shown. */
+async function showCheck(
+  answer: MealAnswer,
+  logAs: Pick<CheckPayload, "source" | "user_text">,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  // Kept out of the stored estimate: these are not part of the meal.
+  const { remember: _remember, days_ago: _day, ...estimate } = answer;
   const chatId = message.chat.id;
-  const date = localDate(message.date, deps.config.timeZone);
+  const date = mealDate(message.date, deps.config.timeZone);
+  await store.markAside(deps.db, chatId, message.date);
   const { calories, protein_g, carbs_g, fat_g } = mealValues(estimate);
   const logged = await store.totalsForDate(deps.db, chatId, date);
   const text = formatCheckReply({
@@ -1478,7 +1622,31 @@ async function checkMeal(
   });
   const sent = await reply(message, text, deps);
   await keepAside("check", { estimate, ...logAs }, sent.message_id, message, deps);
-  if (logAs.user_text) await learn("food", remember, message, deps);
+}
+
+/** What a meal eaten out now should come to, or null without targets. */
+async function suggestBudget(message: TelegramMessage, deps: Deps): Promise<MealBudget | null> {
+  const { db, config } = deps;
+  const chatId = message.chat.id;
+  const { daily, result } = await loadPlan(db, chatId);
+  const targets = await store.getTargets(db, chatId);
+  if (!result.aim || targets?.calories == null || targets.protein_g == null) return null;
+  const today = await store.mealsForDate(db, chatId, mealDate(message.date, config.timeZone));
+  // A daily meal that is not logged yet still has to fit in.
+  const stillToHave = daily.filter(
+    (meal) => !today.some(({ description }) => description.endsWith(meal.description)),
+  );
+  const spoken = [...today, ...stillToHave];
+  const minutes = localMinutes(new Date(message.date * 1000), config.timeZone);
+  return mealBudget({
+    aim: result.aim,
+    left: {
+      calories: targets.calories - spoken.reduce((sum, meal) => sum + meal.calories, 0),
+      protein_g: targets.protein_g - spoken.reduce((sum, meal) => sum + meal.protein_g, 0),
+    },
+    // Until four in the morning it is still the same day.
+    isLastMeal: minutes >= LAST_MEAL_FROM_MINUTES || minutes < 4 * 60,
+  });
 }
 
 /** Reply with what to order at a restaurant, fitted to what a meal should come to now. */
@@ -1488,11 +1656,8 @@ async function suggestOrder(
   deps: Deps,
 ): Promise<void> {
   const chatId = message.chat.id;
-  const date = localDate(message.date, deps.config.timeZone);
-  const { aim } = (await loadPlan(deps.db, chatId)).result;
-  const targets = await store.getTargets(deps.db, chatId);
-  const logged = await store.totalsForDate(deps.db, chatId, date);
-  const budget = mealBudget(aim, targets?.calories ?? null, logged.calories);
+  const plan = await suggestBudget(message, deps);
+  const budget = plan?.budget ?? null;
   await store.markAside(deps.db, chatId, message.date);
   await showTyping(message, deps);
   let suggestions: Suggestions;
@@ -1514,7 +1679,7 @@ async function suggestOrder(
     await reply(message, [NO_MENU, suggestions.note].filter(Boolean).join(" "), deps);
     return;
   }
-  const sent = await reply(message, formatSuggestions({ suggestions, budget }), deps);
+  const sent = await reply(message, formatSuggestions({ suggestions, budget, lightBecauseLeft: plan?.lightBecauseLeft }), deps);
   const shown: SuggestPayload = {
     restaurant: suggestions.restaurant,
     options: shownOptions(suggestions).map(
@@ -1585,7 +1750,7 @@ async function logValues(
   message: TelegramMessage,
   deps: Deps,
 ): Promise<void> {
-  const date = localDate(message.date, deps.config.timeZone);
+  const date = mealDate(message.date, deps.config.timeZone);
   // Named one by one, because a saved meal has other columns too.
   const values: store.MealUpdate = {
     description: meal.description,
@@ -1983,8 +2148,16 @@ async function tryEstimate<T>(
   }
 }
 
+/** The day a meal counts towards: the one the owner named, or the day the message was sent. */
+function eatenOn(daysAgo: number | undefined, message: TelegramMessage, deps: Deps): string {
+  const { timeZone } = deps.config;
+  // "Yesterday", said half an hour after midnight, is counted from the calendar.
+  if (daysAgo) return addDays(localDate(message.date, timeZone), -daysAgo);
+  return mealDate(message.date, timeZone);
+}
+
 async function logMeal(
-  estimate: MealEstimate,
+  estimate: MealAnswer,
   source: store.MealRow["source"],
   userText: string | null,
   message: TelegramMessage,
@@ -1997,7 +2170,7 @@ async function logMeal(
     return;
   }
   const chatId = message.chat.id;
-  const date = localDate(message.date, deps.config.timeZone);
+  const date = eatenOn(estimate.days_ago, message, deps);
   const values = mealValues(estimate);
   const mealId = await store.insertMeal(deps.db, {
     ...values,
@@ -2037,7 +2210,7 @@ async function correctMeal(
 /** Replace a meal's estimate in place and reply with the result. */
 async function applyCorrection(
   meal: store.MealRow,
-  estimate: MealEstimate,
+  estimate: MealAnswer,
   message: TelegramMessage,
   deps: Deps,
 ): Promise<void> {
@@ -2048,8 +2221,10 @@ async function applyCorrection(
     await reply(message, NO_MEAL_TO_CORRECT, deps);
     return;
   }
-  await store.correctMeal(deps.db, current, values, message.date);
-  await replyWithEstimate(meal.id, estimate, values, current.local_date, message, deps, "correction");
+  // "That was yesterday" moves it. "Today" does not: it may be said of any day's meal by habit.
+  const date = estimate.days_ago ? eatenOn(estimate.days_ago, message, deps) : current.local_date;
+  await store.correctMeal(deps.db, current, values, message.date, date);
+  await replyWithEstimate(meal.id, estimate, values, date, message, deps, "correction");
 }
 
 /** Reply with the estimate and the day's totals, then link both messages to the meal. */
@@ -2063,6 +2238,7 @@ async function replyWithEstimate(
   updated?: "correction" | "photo",
 ): Promise<void> {
   const chatId = message.chat.id;
+  const today = mealDate(message.date, deps.config.timeZone);
   // Linked before replying, so the meal stays correctable even if the reply fails to send.
   await store.linkMessage(deps.db, chatId, message.message_id, mealId);
   const text = formatEstimateReply({
@@ -2073,10 +2249,11 @@ async function replyWithEstimate(
       carbs_g: values.carbs_g,
       fat_g: values.fat_g,
     },
-    dayLabel: dayLabel(date, localDate(message.date, deps.config.timeZone)),
+    dayLabel: dayLabel(date, today),
     totals: await store.totalsForDate(deps.db, chatId, date),
     targets: await store.getTargets(deps.db, chatId),
     updated,
+    otherDay: date === today || updated ? null : formatDateLabel(date),
   });
   const sent = await reply(message, text, deps);
   await store.linkMessage(deps.db, chatId, sent.message_id, mealId);

@@ -91,15 +91,26 @@ describe("photo messages", () => {
 });
 
 describe("day boundaries", () => {
-  it("files a meal sent at 23:30 UTC under the next Stockholm day and totals only that day", async () => {
+  it("files a meal sent at half past midnight under the evening before, and one at 04:00 under the new day", async () => {
     const { send, estimator, telegram } = createBot();
-    estimator.willReturn(estimateOf("Dinner", 700, 40), estimateOf("Night snack", 200, 10));
+    estimator.willReturn(
+      estimateOf("Dinner", 700, 40),
+      estimateOf("Night snack", 200, 10),
+      estimateOf("Early breakfast", 300, 20),
+    );
 
     await send({ text: "dinner", date: at("2026-12-21T18:00:00Z") });
     await send({ text: "snack", date: at("2026-12-21T23:30:00Z") });
 
-    expect((await meals()).map((m) => m.local_date)).toEqual(["2026-12-21", "2026-12-22"]);
-    expect(telegram.lastText).toContain("Today: 200 kcal · 10 g protein");
+    expect(telegram.lastText).toContain("Today: 900 kcal · 50 g protein");
+    await send({ text: "breakfast", date: at("2026-12-22T03:00:00Z") });
+
+    expect((await meals()).map((m) => m.local_date)).toEqual([
+      "2026-12-21",
+      "2026-12-21",
+      "2026-12-22",
+    ]);
+    expect(telegram.lastText).toContain("Today: 300 kcal · 20 g protein");
   });
 });
 
@@ -494,13 +505,13 @@ describe("logging a saved meal by name", () => {
     expect(await meals()).toMatchObject([{ description: "Large oats" }]);
   });
 
-  it("files a saved meal sent at 23:30 UTC under the next Stockholm day", async () => {
+  it("files a saved meal sent at half past midnight under the evening before", async () => {
     const { send, telegram } = await withSaved();
 
     await send({ text: "morning oats", date: at("2026-12-21T23:30:00Z") });
 
-    expect((await meals()).map((m) => m.local_date)).toEqual(["2026-12-21", "2026-12-22"]);
-    expect(telegram.lastText).toContain("Today: 420 kcal · 34.5 g protein");
+    expect((await meals()).map((m) => m.local_date)).toEqual(["2026-12-21", "2026-12-21"]);
+    expect(telegram.lastText).toContain("Today: 840 kcal · 69 g protein");
   });
 
   it.each([

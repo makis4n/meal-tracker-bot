@@ -103,6 +103,25 @@ export function normalisePhrase(text: string): string {
     .trim();
 }
 
+/**
+ * Parse the numbers of /goal: "2200 165", "2,200 kcal 165 g" or just "2200".
+ *
+ * @param text What follows the command.
+ * @returns The whole numbers in it, or null if it holds anything else.
+ */
+export function parseGoalNumbers(text: string): number[] | null {
+  const plain = text
+    .trim()
+    .toLowerCase()
+    .replace(/(?<!\d)(\d{1,2})[.,](\d{3})(?!\d)/g, "$1$2")
+    // "2 200 165", as thousands are written in Swedish.
+    .replace(/^(\d{1,2}) (\d{3})(?= \d{2,3}(?!\d))/, "$1$2")
+    .replace(/(?<=\d) ?(?:kcal|cal|calories|grams|g)(?: protein)?(?=\s|,|$)/g, "");
+  const words = plain.split(/[\s,/]+/).filter(Boolean);
+  if (words.length === 0 || words.some((word) => !/^\d+$/.test(word))) return null;
+  return words.map(Number);
+}
+
 // Texts that log what /check just showed.
 const LOG_REQUESTS = ["log", "log it", "log this", "log that", "add it", "ate it", "i ate it"];
 

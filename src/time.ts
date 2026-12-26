@@ -89,3 +89,42 @@ export function formatClock(minutes: number): string {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 }
+
+// A snack at half past midnight belongs to the evening before it.
+const DAY_STARTS_AT_HOUR = 4;
+
+/**
+ * The day that something eaten at an instant counts towards. A day runs from 04:00 to 04:00.
+ *
+ * @param unixSeconds Instant in unix seconds.
+ * @param timeZone IANA timezone name.
+ * @returns The date as YYYY-MM-DD.
+ * @throws RangeError if the timezone is unknown.
+ */
+export function mealDate(unixSeconds: number, timeZone: string): string {
+  const date = localDate(unixSeconds, timeZone);
+  const hour = localHour(new Date(unixSeconds * 1000), timeZone);
+  return hour < DAY_STARTS_AT_HOUR ? addDays(date, -1) : date;
+}
+
+/**
+ * An instant in words, for telling the model when a message was sent.
+ *
+ * @param unixSeconds Instant in unix seconds.
+ * @param timeZone IANA timezone name.
+ * @returns For example "Friday 18 December 2026 at 09:00".
+ * @throws RangeError if the timezone is unknown.
+ */
+export function describeInstant(unixSeconds: number, timeZone: string): string {
+  const at = new Date(unixSeconds * 1000);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).formatToParts(at);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value;
+  const clock = formatClock(localMinutes(at, timeZone));
+  return `${part("weekday")} ${part("day")} ${part("month")} ${part("year")} at ${clock}`;
+}

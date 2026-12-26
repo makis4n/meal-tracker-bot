@@ -39,6 +39,8 @@ export const MealEstimateSchema = z.object({
 export type MealEstimate = z.infer<typeof MealEstimateSchema>;
 
 const MAX_SOURCE_LENGTH = 300;
+// Further back, a date in a message is likelier misread than meant.
+const MAX_DAYS_AGO = 30;
 
 /**
  * Check the model's `source` before it is stored or shown, since model text is untrusted.
@@ -102,6 +104,8 @@ export type FollowUp = z.infer<typeof FollowUpSchema>;
 const MealAnswerSchema = MealEstimateSchema.extend({
   items: z.array(ItemSchema),
   remember: z.string(),
+  // How many days before the message it was eaten, or -1 when the user does not say.
+  days_ago: z.number(),
 });
 const FollowUpAnswerSchema = FollowUpSchema.extend({ estimate: MealAnswerSchema });
 const RecipeAnswerSchema = RecipeSchema.extend({ remember: z.string() });
@@ -109,14 +113,23 @@ const RecipeChangeAnswerSchema = RecipeChangeSchema.extend({ remember: z.string(
 
 /** An answer, with the lasting fact the model found in the user's words, if it found one. */
 export type Remembering<T> = T & { remember?: string };
+/** A meal as answered: also with how many days ago it was eaten, if the user said so. */
+export type MealAnswer = Remembering<MealEstimate> & { days_ago?: number };
 /** A follow-up answer, whose estimate carries the lasting fact. */
-export type FollowUpAnswer = FollowUp & { estimate: Remembering<MealEstimate> };
+export type FollowUpAnswer = FollowUp & { estimate: MealAnswer };
 
 /** Leave out an empty `remember`, so that nothing to remember looks the same as none at all. */
 function dropEmptyRemember<T extends { remember?: string }>(answer: T): T {
   if (answer.remember !== "") return answer;
   const { remember: _, ...rest } = answer;
   return rest as T;
+}
+
+/** Leave out `days_ago` when the user did not say, or when it is not a number of days. */
+function dropUnsaidDay<T extends { days_ago?: number }>(answer: T): T {
+  const { days_ago, ...rest } = answer;
+  const isSaid = days_ago !== undefined && Number.isInteger(days_ago) && days_ago >= 0;
+  return isSaid && days_ago <= MAX_DAYS_AGO ? answer : (rest as T);
 }
 
 /** The owner's standing notes that requests carry. An empty string means there is none. */
@@ -130,8 +143,11 @@ export interface Memory {
 }
 
 export interface Estimator {
-  /** An estimator like this one whose requests carry these notes. */
-  withMemory(memory: Memory): Estimator;
+  /**
+   * An estimator like this one whose requests carry these notes. `sentAt` is when the message
+   * being handled was sent, in words.
+   */
+  withMemory(memory: Memory, sentAt?: string): Estimator;
   /** Read a note the owner wrote about their body into numbers. No other note is attached. */
   readBody(text: string): Promise<Body>;
   estimate(input: {
@@ -140,8 +156,8 @@ export interface Estimator {
     text?: string;
     /** What one portion of a recipe that `text` speaks of comes to. */
     recipe?: string;
-  }): Promise<Remembering<MealEstimate>>;
-  revise(previous: MealEstimate, correction: string): Promise<Remembering<MealEstimate>>;
+  }): Promise<MealAnswer>;
+  revise(previous: MealEstimate, correction: string): Promise<MealAnswer>;
   /**
    * Decide whether a message that is not a reply corrects the meal logged just before it
    * or describes a new one, and estimate accordingly.
@@ -150,6 +166,8 @@ export interface Estimator {
     text: string;
     previous: MealEstimate;
     minutesAgo: number;
+    /** True when `previous` was only checked, not logged. */
+    checked?: boolean;
   }): Promise<FollowUpAnswer>;
   /**
    * Write a recipe for what the user asked for, with portions sized to `aim` if there is one.
@@ -213,6 +231,8 @@ Give one item per distinct food, each with its weight in grams, calories and gra
 
 The remember field is for a lasting fact about how this person eats or cooks that their own words in this message state: a usual portion, a product they always use, the size of their plates or bowls, how they cook. Write it as one short plain sentence, for example "Rice portions are about 250 g cooked." Leave it as an empty string for anything that is only about this meal (what it was, or how much of it they ate this time), for anything already in the notes they have given, for anything inferred from a photo, and whenever in doubt.
 
+The days_ago field is for when the user's words say on which day they ate it: 1 for "yesterday" or "last night", 3 for "on Tuesday" in a message sent on a Friday, 0 for "today". Count from the day the message was sent. It is -1 when their words name no day, which is the usual case.
+
 Drinks that contain calories count. If there is no food or drink to log, set is_meal to false and leave the items empty. The user may write in English or Swedish; always answer in English.`;
 
 // Appended to the system prompt only when the web search tool is offered.
@@ -243,6 +263,7 @@ const BODY_TIMEOUT_MS = 15_000;
 const NO_MEMORY: Memory = { food: "", place: "", recipes: "" };
 const FOOD_NOTE =
   "What the user has told you about how they eat and cook (use it unless this message says otherwise)";
+const SENT_NOTE = "This message was sent on";
 const PLACE_NOTE = "Where the user is and where they eat out";
 const RECIPES_NOTE =
   "The user's standing preferences for recipes (this request overrides them where they differ)";
@@ -322,6 +343,7 @@ export function createEstimator(opts: {
 function estimatorWith(
   opts: Parameters<typeof createEstimator>[0],
   memory: Memory,
+  sentAt = "",
 ): Estimator {
   const client = new Anthropic({ apiKey: opts.apiKey, maxRetries: 0, timeout: 35_000 });
   const effort = EFFORTS.find((e) => e === opts.effort) ?? "medium";
@@ -444,7 +466,7 @@ function estimatorWith(
     hasUserText: boolean,
     previousSource = "",
   ): Promise<z.infer<Schema>> {
-    const noted = withNote(content, FOOD_NOTE, memory.food);
+    const noted = withNote(withNote(content, FOOD_NOTE, memory.food), SENT_NOTE, sentAt);
     const kept = new Set<string>();
     const previousSite = siteOf(previousSource);
     if (previousSite !== null) kept.add(previousSite);
@@ -465,7 +487,7 @@ function estimatorWith(
   }
 
   return {
-    withMemory: (given) => estimatorWith(opts, given),
+    withMemory: (given, sent) => estimatorWith(opts, given, sent),
 
     readBody(text) {
       return request(
@@ -494,7 +516,9 @@ function estimatorWith(
         ? `${words}\n\nThis meal includes a recipe of theirs. One portion of it is: ${recipe}. Use these figures for it, scaled to what they ate, as one item.`
         : words;
       content.push({ type: "text", text: images.length > 1 ? `${ALBUM_NOTE}\n\n${wrote}` : wrote });
-      return dropEmptyRemember(await mealRequest(MealAnswerSchema, content, Boolean(text)));
+      return dropUnsaidDay(
+        dropEmptyRemember(await mealRequest(MealAnswerSchema, content, Boolean(text))),
+      );
     },
 
     async revise(previous, correction) {
@@ -506,27 +530,27 @@ ${JSON.stringify(previous)}
 
 The user's correction: ${correction}
 
-Return the full updated estimate, keeping unaffected items as they were. If the message is not a correction you can apply to this meal, set is_meal to false.`,
+Return the full updated estimate, keeping unaffected items as they were. If they only say on which day it was eaten, return it unchanged with days_ago set. If the message is not a correction you can apply to this meal, set is_meal to false.`,
         },
       ];
       const answer = await mealRequest(MealAnswerSchema, content, true, previous.source);
-      return dropEmptyRemember(answer);
+      return dropUnsaidDay(dropEmptyRemember(answer));
     },
 
-    async interpret({ text, previous, minutesAgo }) {
+    async interpret({ text, previous, minutesAgo, checked = false }) {
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         {
           type: "text",
-          text: `The user logged this meal ${minutesAgo} minutes ago:
+          text: `The user ${checked ? "looked up the numbers of this meal, without logging it," : "logged this meal"} ${minutesAgo} minutes ago:
 ${JSON.stringify(previous)}
 
 They have now sent this message, not as a reply to anything: ${text}
 
-Decide what the message is. If it corrects, renames or adjusts the meal above, for example by saying what the food really was, changing a portion, or adding something that was part of that meal, set target to "previous_meal" and return the full updated estimate for that meal, keeping unaffected items as they were. If it describes something else they ate or drank, set target to "new_meal" and return an estimate of only the new food. If it is neither, set target to "new_meal" and is_meal to false with empty items.`,
+Decide what the message is. If it corrects, renames or adjusts the meal above, for example by saying what the food really was, changing a portion, saying on which day it was eaten, or adding something that was part of that meal, set target to "previous_meal" and return the full updated estimate for that meal, keeping unaffected items as they were. If it describes something else they ate or drank, set target to "new_meal" and return an estimate of only the new food. If it is neither, set target to "new_meal" and is_meal to false with empty items.`,
         },
       ];
       const answer = await mealRequest(FollowUpAnswerSchema, content, true, previous.source);
-      return { ...answer, estimate: dropEmptyRemember(answer.estimate) };
+      return { ...answer, estimate: dropUnsaidDay(dropEmptyRemember(answer.estimate)) };
     },
 
     async recipe({ request: wanted, aim }) {
