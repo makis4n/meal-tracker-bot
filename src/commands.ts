@@ -110,10 +110,13 @@ export function normalisePhrase(text: string): string {
  * @returns The whole numbers in it, or null if it holds anything else.
  */
 export function parseGoalNumbers(text: string): number[] | null {
+  // "protein" beside two numbers says which is which. Beside one it asks for something that a
+  // single number does not do, so it is left in and not understood.
+  const units = /\d\D+\d/.test(text) ? "kcal|cal|calories|grams|g|protein|and|och" : "kcal|cal|calories";
   const plain = text
     .toLowerCase()
     .replace(/(?<!\d)(\d{1,2})[.,](\d{3})(?!\d)/g, "$1$2")
-    .replace(/(?<![\p{L}])(?:kcal|cal|calories|grams|g|protein|and|och)(?![\p{L}])/gu, " ")
+    .replace(new RegExp(`(?<!\\p{L})(?:${units})(?!\\p{L})`, "gu"), " ")
     .replace(/[\s,/]+/g, " ")
     .trim()
     // "2 200 165", as thousands are written in Swedish.
@@ -124,7 +127,7 @@ export function parseGoalNumbers(text: string): number[] | null {
 }
 
 const GOAL_WORDS = new Set(
-  "i i'm im want to trying my goal is a some lose losing gain gaining maintain maintaining weight fat muscle get getting be lean leaner cut cutting bulk bulking build building and stay the same jag vill gå ner upp i vikt".split(
+  "i i'm im want to trying my goal is a some lose losing loss gain gaining maintain maintaining weight fat muscle get getting be lean leaner cut cutting bulk bulking build building and stay the same jag vill gå ner upp i vikt".split(
     " ",
   ),
 );
@@ -134,11 +137,16 @@ const GOAL_WORDS = new Set(
  * "I want to get lean".
  *
  * @param text Text as typed.
- * @returns True if every word of it is about that.
+ * @returns True if every word of it is about that, give or take an amount.
  */
 export function isOnlyGoal(text: string): boolean {
-  const words = normalisePhrase(text).replaceAll("’", "'").split(/[\s,]+/).filter(Boolean);
-  return words.length > 0 && words.every((word) => GOAL_WORDS.has(word));
+  const words = normalisePhrase(text).replaceAll("’", "'").split(/[\s,:]+/).filter(Boolean);
+  // "Lose 5 kg": an amount says nothing by itself.
+  const isAmount = (word: string) => /^\d+(?:kg)?$|^kg$|^kilos?$/.test(word);
+  return (
+    words.some((word) => GOAL_WORDS.has(word)) &&
+    words.every((word) => GOAL_WORDS.has(word) || isAmount(word))
+  );
 }
 
 // Texts that log what /check just showed.

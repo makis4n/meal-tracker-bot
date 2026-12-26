@@ -295,6 +295,16 @@ function currentVersion(meal: MealRow): MealVersion {
 const readVersions = (meal: MealRow) => JSON.parse(meal.versions_json ?? "[]") as MealVersion[];
 
 /**
+ * What a meal has been called: now, and before each correction.
+ *
+ * @param meal The meal.
+ * @returns The descriptions.
+ */
+export function descriptionsOf(meal: MealRow): string[] {
+  return [meal.description, ...readVersions(meal).map(({ description }) => description)];
+}
+
+/**
  * Correct a meal, keeping what it was so that `undoCorrection` can bring it back.
  *
  * @param db Database.
@@ -479,23 +489,29 @@ export async function linkMessage(
 }
 
 /**
- * What a message tied to a meal said when it was last handled.
+ * What a message tied to a meal said when it was last handled, and whether it is the message
+ * the meal was logged from.
  *
  * @param db Database.
  * @param chatId Chat id.
  * @param messageId Message id within the chat.
- * @returns The text, or null if it is not known.
+ * @returns The text, or null if it is not known, and whether no earlier message is tied to the
+ *   same meal.
  */
 export async function linkedText(
   db: D1Database,
   chatId: number,
   messageId: number,
-): Promise<string | null> {
+): Promise<{ text: string | null; isFirst: boolean }> {
   const row = await db
-    .prepare("SELECT text FROM meal_messages WHERE chat_id = ? AND message_id = ?")
+    .prepare(
+      `SELECT text, message_id = (SELECT MIN(message_id) FROM meal_messages AS other
+         WHERE other.chat_id = link.chat_id AND other.meal_id = link.meal_id) AS is_first
+       FROM meal_messages AS link WHERE chat_id = ? AND message_id = ?`,
+    )
     .bind(chatId, messageId)
-    .first<{ text: string | null }>();
-  return row?.text ?? null;
+    .first<{ text: string | null; is_first: number }>();
+  return { text: row?.text ?? null, isFirst: row?.is_first === 1 };
 }
 
 /**

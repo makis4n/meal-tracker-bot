@@ -382,8 +382,13 @@ async function handleEdit(message: TelegramMessage, deps: Deps): Promise<void> {
     await reply(message, EDIT_NOT_FOLLOWED, deps);
     return;
   }
-  const before =
-    (await store.linkedText(deps.db, message.chat.id, message.message_id)) ?? meal.user_text;
+  const link = await store.linkedText(deps.db, message.chat.id, message.message_id);
+  if (link.text === null && !link.isFirst) {
+    // A correction from before texts were kept: what the edit changed cannot be told.
+    await reply(message, EDIT_NOT_FOLLOWED, deps);
+    return;
+  }
+  const before = link.text ?? meal.user_text;
   // Telegram also reports edits that change nothing in the text.
   if (before?.trim() === text) return;
   const said = before ? `It said: "${before}". ` : "";
@@ -1704,10 +1709,10 @@ async function suggestBudget(
  * called something slightly different.
  */
 function isSavedMeal(meal: store.MealRow, saved: store.SavedMealRow): boolean {
-  const said = [meal.description, meal.user_text ?? "", meal.versions_json ?? ""];
-  return [saved.description, saved.name].some((name) =>
-    said.some((text) => text.toLowerCase().includes(name.toLowerCase())),
-  );
+  // Whole words only, so that "oats" is not found in "Goats cheese salad".
+  const wordsOf = (text: string) => ` ${(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
+  const said = [...store.descriptionsOf(meal), meal.user_text ?? ""].map(wordsOf);
+  return [saved.description, saved.name].map(wordsOf).some((name) => said.some((text) => text.includes(name)));
 }
 
 /** Reply with what to order at a restaurant, fitted to what a meal should come to now. */
@@ -2319,7 +2324,8 @@ async function replyWithEstimate(
   updated?: "correction" | "photo",
 ): Promise<void> {
   const chatId = message.chat.id;
-  const today = mealDate(message.date, deps.config.timeZone);
+  // For an edit, the day it is now and not the day it was sent.
+  const today = mealDate(message.edit_date ?? message.date, deps.config.timeZone);
   // Linked before replying, so the meal stays correctable even if the reply fails to send.
   const said = message.text ?? message.caption ?? null;
   await store.linkMessage(deps.db, chatId, message.message_id, mealId, said);

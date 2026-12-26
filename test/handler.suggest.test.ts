@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import { EstimateError } from "../src/estimate";
 import type { Suggestions } from "../src/suggest";
@@ -155,6 +156,34 @@ describe("the /suggest budget", () => {
     expect(bot.telegram.lastText.split("\n")[0]).toBe(
       "You have 300 kcal left today, and your daily meals still take 400, so these are light.",
     );
+  });
+
+  it.each([
+    ["protein", "Lunch"],
+    ["egg", "Veggie burger"],
+    ["oats", "Goats cheese salad"],
+    ["tea", "Steak and chips"],
+  ])("does not take a daily meal called %s for had because of a corrected %s", async (name, eaten) => {
+    const bot = await withTargets();
+    await log(bot, 400, 40);
+    // Renamed, so that only the saved name could match.
+    await bot.send({ text: `/save ${name}` });
+    await env.DB.prepare("UPDATE saved_meals SET description = 'Morning thing'").run();
+    await bot.send({ text: `/daily ${name}` });
+    const tomorrow = at("2026-12-22T17:00:00Z");
+    bot.estimator.willReturn(estimateOf(eaten, 600, 30), estimateOf(eaten, 500, 30));
+    await bot.send({ photo: [{ file_id: "x", width: 800, height: 600 }], date: tomorrow });
+    await bot.send({
+      text: "less",
+      reply_to_message: bot.replyTo(bot.telegram.sent.at(-1)!.messageId),
+      date: tomorrow,
+    });
+    bot.estimator.willSuggest(menu);
+
+    await bot.send({ text: "/suggest bastard burgers", date: tomorrow });
+
+    // 1,950 - 500 - 400 kept for the daily meal.
+    expect(bot.estimator.suggestions.at(-1)!.budget).toEqual({ calories: 1050, protein_g: 80 });
   });
 
   it("counts a daily meal that was corrected after logging as had", async () => {

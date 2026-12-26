@@ -804,6 +804,7 @@ describe("parseGoalNumbers", () => {
     ["2,200 kcal, 165 g protein", [2200, 165]],
     ["2200/165", [2200, 165]],
     ["2200", [2200]],
+    ["2200 kcal", [2200]],
     ["2200 165 200 65", [2200, 165, 200, 65]],
     ["500 10", [500, 10]],
     ["10,000 500", [10000, 500]],
@@ -811,7 +812,7 @@ describe("parseGoalNumbers", () => {
     expect(parseGoalNumbers(text)).toEqual(numbers);
   });
 
-  it.each(["abc 150", "2200 lots", "2200.5 150", "-2200 150", ""])("does not read %j", (text) => {
+  it.each(["protein 500", "165 g", "abc 150", "2200 lots", "2200.5 150", "-2200 150", ""])("does not read %j", (text) => {
     expect(parseGoalNumbers(text)).toBeNull();
   });
 });
@@ -846,14 +847,14 @@ describe("weightTrend", () => {
 });
 
 describe("isOnlyGoal", () => {
-  it.each(["lose weight", "Get lean.", "I want to lose weight", "I’m trying to gain muscle", "gå ner i vikt"])(
+  it.each(["lose weight", "Get lean.", "I want to lose weight", "I’m trying to gain muscle", "gå ner i vikt", "weight loss", "fat loss", "goal: lose", "lose 5 kg"])(
     "is true for %j",
     (text) => {
       expect(isOnlyGoal(text)).toBe(true);
     },
   );
 
-  it.each(["protein shake, trying to gain", "lean beef", "31", ""])("is false for %j", (text) => {
+  it.each(["protein shake, trying to gain", "lean beef", "31", "74 kg", ""])("is false for %j", (text) => {
     expect(isOnlyGoal(text)).toBe(false);
   });
 });

@@ -311,6 +311,27 @@ describe("an edited message", () => {
     expect(await dates()).toEqual(["2026-12-20"]);
   });
 
+  it("does not call the day it was sent today when it is edited later", async () => {
+    const bot = await withSkyr();
+    bot.estimator.willReturn(estimateOf("Skyr", 195, 33));
+
+    await edit(bot, { text: "300 g skyr", edit_date: NOON + DAY });
+
+    expect(bot.telegram.lastText).toContain("Mon 21 Dec: 195 kcal");
+  });
+
+  it("is not followed for a correction whose earlier text is unknown", async () => {
+    const bot = await withSkyr();
+    bot.estimator.willReturn(estimateOf("Skyr, banana", 235, 23));
+    await bot.send({ text: "add a banana", reply_to_message: bot.replyTo(1000) });
+    await env.DB.prepare("UPDATE meal_messages SET text = NULL").run();
+
+    await edit(bot, { text: "add a banana", message_id: 2 });
+
+    expect(bot.telegram.lastText).toMatch(/^I can't follow edits to that message/);
+    expect(bot.estimator.revisions).toHaveLength(1);
+  });
+
   it("does nothing when the text is the same", async () => {
     const bot = await withSkyr();
     const sent = bot.telegram.sent.length;
