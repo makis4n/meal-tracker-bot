@@ -371,10 +371,11 @@ export function formatDaySummary(
   targets: Targets | null,
   day: "Today" | "Yesterday" = "Today",
 ): string {
+  // Carbs and fat are in the totals line only, which keeps the list easy to scan.
   // Numbered, so that /undo can name a meal by its place in this list.
   const lines = meals.map(
     (meal, index) =>
-      `${index + 1}. ${meal.description}: ${shortMacros(meal)}`,
+      `${index + 1}. ${meal.description}: ${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein`,
   );
   return [
     ...(lines.length > 0 ? lines : [`Nothing logged ${day.toLowerCase()}.`]),

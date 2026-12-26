@@ -61,7 +61,7 @@ describe("/today", () => {
     await bot.send({ text: "/today" });
 
     expect(bot.telegram.lastText).toBe(
-      "1. Breakfast: 300 kcal, 15 g P\n2. Lunch: 600 kcal, 30.5 g P\n\nToday: 900 kcal · 45.5 g protein",
+      "1. Breakfast: 300 kcal, 15 g protein\n2. Lunch: 600 kcal, 30.5 g protein\n\nToday: 900 kcal · 45.5 g protein",
     );
   });
 
@@ -177,8 +177,8 @@ describe("/undo with a number from /today", () => {
       [
         "Removed: Lunch (600 kcal, 30 g protein).",
         "",
-        "1. Breakfast: 300 kcal, 15 g P",
-        "2. Dinner: 800 kcal, 45 g P",
+        "1. Breakfast: 300 kcal, 15 g protein",
+        "2. Dinner: 800 kcal, 45 g protein",
         "",
         "Today: 1,100 kcal · 60 g protein",
       ].join("\n"),

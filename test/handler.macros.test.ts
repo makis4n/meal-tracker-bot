@@ -50,7 +50,7 @@ describe("carbs and fat of a meal", () => {
   });
 
   it.each([
-    ["/today", "1. Chicken curry: 510 kcal, 51 g P, 57.4 g C, 6 g F"],
+    ["/today", "1. Chicken curry: 510 kcal, 51 g protein\n"],
     ["/today", "Today: 510 kcal · 51 g protein · 57.4 g carbs · 6 g fat"],
     ["/week", "Mon 21 Dec: 510 kcal, 51 g P, 57.4 g C, 6 g F"],
     ["/undo", `Removed: Chicken curry (${CURRY_FIGURES}).`],

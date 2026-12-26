@@ -138,8 +138,8 @@ describe("/yesterday", () => {
 
     expect(bot.telegram.lastText).toBe(
       [
-        "1. Eggs: 300 kcal, 20 g P",
-        "2. Pizza: 1,100 kcal, 45 g P",
+        "1. Eggs: 300 kcal, 20 g protein",
+        "2. Pizza: 1,100 kcal, 45 g protein",
         "",
         "Yesterday: 1,400 kcal · 65 g protein",
         "/undo yesterday 1 removes number 1.",
@@ -173,7 +173,7 @@ describe("/yesterday", () => {
     await bot.send({ text: "/undo yesterday 1" });
 
     expect(bot.telegram.lastText).toContain("Removed: Eggs");
-    expect(bot.telegram.lastText).toContain("1. Pizza: 1,100 kcal, 45 g P");
+    expect(bot.telegram.lastText).toContain("1. Pizza: 1,100 kcal, 45 g protein");
     expect((await meals()).map((m) => m.description)).toEqual(["Pizza", "Lunch"]);
 
     await bot.send({ text: "/undo yesterday 5" });
@@ -534,7 +534,7 @@ describe("a summary after midnight", () => {
     await waitOnExecutionContext(ctx);
 
     expect(calls.map((call) => (call.body as { text: string }).text)).toEqual([
-      "1. Lunch: 600 kcal, 30 g P\n\nToday: 600 kcal · 30 g protein",
+      "1. Lunch: 600 kcal, 30 g protein\n\nToday: 600 kcal · 30 g protein",
     ]);
   });
 });
