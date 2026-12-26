@@ -205,3 +205,55 @@ describe("routing a message sent after a short answer", () => {
     );
   });
 });
+
+describe("what the model is told about a recipe that was eaten", () => {
+  const answerWith = (value: object) => stubMessages(value);
+  const textOf = (body: unknown) =>
+    (body as { messages: { content: { type: string; text?: string }[] }[] }).messages[0]!.content.at(-1)!.text;
+  const make = () =>
+    createEstimator({ apiKey: "test", model: "test-model", effort: "high", webSearch: false, timeZone: "Europe/Stockholm" });
+  const meal = {
+    is_meal: true,
+    description: "Chili",
+    items: [{ name: "Chili", grams: 300, calories: 725, protein_g: 55, carbs_g: 62, fat_g: 16 }],
+    confidence: "high",
+    note: "",
+    source: "",
+  };
+
+  it("includes its numbers in a meal with it", async () => {
+    const calls = answerWith(meal);
+
+    await make().estimate({ text: "chili and milk", recipe: "Turkey chili, 725 kcal, 55 g protein" });
+
+    expect(textOf(calls[0]?.body)).toBe(
+      "What the user wrote about this meal: chili and milk\n\nThis meal includes a recipe of theirs. One portion of it is: Turkey chili, 725 kcal, 55 g protein. Use these figures for it, scaled to what they ate, as one item.",
+    );
+  });
+
+  it("includes what was logged after the recipe when asking what a message is about", async () => {
+    const calls = answerWith({ kind: "meal", portions: 0 });
+
+    await make().routeAfterRecipe({
+      text: "had the chili",
+      title: "Turkey chili",
+      portions: 4,
+      ingredients: ["Turkey"],
+      offered: [],
+      since: "Rice",
+    });
+
+    expect(textOf(calls[0]?.body)).toContain("\nAfter the recipe, the user logged or checked: Rice.\n");
+  });
+
+  it("says that several photos are of one meal", async () => {
+    const calls = answerWith(meal);
+    const image = { base64: "AQID", mediaType: "image/png" };
+
+    await make().estimate({ images: [image, image] });
+
+    const { content } = (calls[0]?.body as { messages: { content: { type: string }[] }[] }).messages[0]!;
+    expect(content.map((block) => block.type)).toEqual(["image", "image", "text"]);
+    expect(textOf(calls[0]?.body)).toContain("Count each food once.");
+  });
+});

@@ -183,7 +183,6 @@ describe("0016_corrections_and_albums", () => {
     expect(await rows("SELECT * FROM meals")).toEqual([
       { ...before, versions_json: null, corrected_at: null },
     ]);
-    expect(await rows("SELECT * FROM albums")).toEqual([]);
     expect(await rows("SELECT * FROM album_photos")).toEqual([]);
   });
 });

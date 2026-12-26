@@ -290,8 +290,6 @@ export function createBot(now?: () => number) {
       defaultSummaryMinutes: 21 * 60,
     },
     now,
-    // Gives way to the other photos of an album without the real wait.
-    sleep: () => new Promise((resolve) => setTimeout(resolve, 20)),
   };
   let nextId = 1;
 

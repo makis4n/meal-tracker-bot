@@ -97,6 +97,11 @@ function mealLines(meal: EstimatedMeal): string[] {
   ];
 }
 
+const UPDATED_LINES = {
+  correction: "Updated your earlier meal. /undo brings the old one back.",
+  photo: "Added this photo to the same meal.",
+};
+
 /**
  * Reply for a logged or corrected meal.
  *
@@ -104,7 +109,7 @@ function mealLines(meal: EstimatedMeal): string[] {
  * @param input.dayLabel "Today" or the meal's date label.
  * @param input.totals Totals for the meal's date.
  * @param input.targets Daily targets, or null.
- * @param input.updated Whether an existing meal was changed instead of a new one logged.
+ * @param input.updated What changed an existing meal, if no new one was logged.
  * @returns The message text.
  */
 export function formatEstimateReply(input: {
@@ -112,11 +117,11 @@ export function formatEstimateReply(input: {
   dayLabel: string;
   totals: Macros;
   targets: Targets | null;
-  /** True when an existing meal was changed, so the owner can see nothing was added. */
-  updated?: boolean;
+  /** Set when an existing meal was changed, so the owner can see nothing was added. */
+  updated?: "correction" | "photo";
 }): string {
   return [
-    ...(input.updated ? ["Updated your earlier meal. /undo brings the old one back."] : []),
+    ...(input.updated ? [UPDATED_LINES[input.updated]] : []),
     ...mealLines(input.meal),
     "",
     formatTotalsLine(input.dayLabel, input.totals, input.targets),
@@ -131,8 +136,7 @@ export function formatEstimateReply(input: {
  * @param input.dayLabel "Today" or the meal's date label.
  * @param input.totals Totals for the meal's date.
  * @param input.targets Daily targets, or null.
- * @param input.next What another /undo would undo: an earlier correction of this meal, the
- *   meal itself, or null for something else.
+ * @param input.next What another /undo would do, or null if nothing.
  * @returns The message text.
  */
 export function formatCorrectionUndone(input: {
@@ -140,15 +144,15 @@ export function formatCorrectionUndone(input: {
   dayLabel: string;
   totals: Macros;
   targets: Targets | null;
-  next: "correction" | "meal" | null;
+  next: { kind: "correction" | "meal"; description: string } | null;
 }): string {
   const { meal, next } = input;
   return [
     `Correction undone. Back to: ${meal.description} (${kcal(meal.calories)} kcal, ${grams(meal.protein_g)} g protein).`,
     "",
     formatTotalsLine(input.dayLabel, input.totals, input.targets),
-    ...(next === "correction" ? ["/undo again undoes the correction before it."] : []),
-    ...(next === "meal" ? ["/undo again removes the meal."] : []),
+    ...(next?.kind === "correction" ? [`/undo again undoes the correction to ${next.description}.`] : []),
+    ...(next?.kind === "meal" ? [`/undo again removes ${next.description}.`] : []),
   ].join("\n");
 }
 

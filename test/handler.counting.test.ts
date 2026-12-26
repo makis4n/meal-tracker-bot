@@ -128,6 +128,93 @@ describe("eating a recipe", () => {
     expect(bot.estimator.routings).toEqual([]);
   });
 
+  it.each([
+    ["just logged from the recipe", async (bot: Bot) => bot.send({ text: "log it", date: NOON + HOUR })],
+    [
+      "another one",
+      async (bot: Bot) => {
+        bot.estimator.willReturn(estimateOf("Pad thai", 900, 30));
+        await bot.send({ photo: photo("pad"), date: NOON + HOUR });
+      },
+    ],
+  ])("takes half a portion as a correction of the last meal when that is %s", async (_label, logMeal) => {
+    const { bot } = await withChili();
+    await logMeal(bot);
+    bot.estimator.willInterpret({ target: "previous_meal", estimate: estimateOf("Half", 400, 20) });
+
+    await bot.send({ text: "it was only half a portion", date: NOON + HOUR + 60 });
+
+    expect(bot.estimator.routings).toEqual([]);
+    expect(await meals()).toMatchObject([{ description: "Half", calories: 400 }]);
+  });
+
+  it.each(["had the chili", "Jag åt chili till middag", "ate one portion", "åt en portion"])(
+    "asks about the recipe on %j two hours later",
+    async (text) => {
+      const { bot } = await withChili();
+      bot.estimator.willRoute({ kind: "ate_recipe", portions: 1 });
+
+      await bot.send({ text, date: NOON + 2 * HOUR });
+
+      expect(firstLine(bot)).toBe(ONE_PORTION);
+    },
+  );
+
+  it("finds the recipe behind a later /check when it is named, and says what was checked", async () => {
+    const { bot } = await withChili();
+    bot.estimator.willReturn(estimateOf("Rice", 200, 4));
+    await bot.send({ text: "/check rice", date: NOON + 600 });
+    bot.estimator.willRoute({ kind: "ate_recipe", portions: 1 });
+
+    await bot.send({ text: "ate one portion of the turkey chili", date: NOON + 1200 });
+
+    expect(bot.estimator.routings).toMatchObject([{ since: "Rice" }]);
+    expect(firstLine(bot)).toBe(ONE_PORTION);
+  });
+
+  it.each([
+    ["right after it", NOON + 60, {}],
+    ["the next day", NOON + 24 * HOUR, {}],
+    ["in a reply", NOON + 24 * HOUR, { reply: true }],
+  ])("gives the model the recipe's numbers when it was eaten with something else, %s", async (_l, date, how) => {
+    const { bot, recipeId } = await withChili();
+    bot.estimator.willRoute("ate_with_other_food");
+    bot.estimator.willReturn(estimateOf("Chili and milk", 850, 62));
+    const text = "had one portion of the chili with a glass of milk";
+
+    await bot.send({ text, date, ...("reply" in how ? { reply_to_message: bot.replyTo(recipeId) } : {}) });
+
+    expect(bot.estimator.estimates).toEqual([
+      { text, recipe: "Turkey chili, 725 kcal, 55 g protein, 62.5 g carbs, 16.5 g fat" },
+    ]);
+    expect(bot.estimator.recipeRevisions).toEqual([]);
+    expect(await meals()).toMatchObject([{ description: "Chili and milk" }]);
+  });
+
+  it.each(["I’ve had one portion", "I have eaten one portion", "jag åt en portion", "log 1 portion"])(
+    "logs from the reply %j",
+    async (text) => {
+      const { bot, recipeId } = await withChili();
+      bot.estimator.willRoute({ kind: "ate_recipe", portions: 1 });
+
+      await bot.send({ text, reply_to_message: bot.replyTo(recipeId) });
+
+      expect(firstLine(bot)).toBe(ONE_PORTION);
+    },
+  );
+
+  it("does not change the recipe when a reply about eating cannot be read", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { bot, recipeId } = await withChili();
+    bot.estimator.willRoute(new EstimateError("timeout"));
+    bot.estimator.willReturn(estimateOf("Chili", 600, 40));
+
+    await bot.send({ text: "ate 2 portions", reply_to_message: bot.replyTo(recipeId) });
+
+    expect(bot.estimator.recipeRevisions).toEqual([]);
+    logged.mockRestore();
+  });
+
   it("logs from a reply to the recipe at any time", async () => {
     const { bot, recipeId } = await withChili();
     bot.estimator.willRoute({ kind: "ate_recipe", portions: 2 });
@@ -221,6 +308,8 @@ describe("more than one of a saved meal", () => {
   });
 });
 
+// Telegram sends the next message of a chat only once the last one is answered, so the photos
+// of an album always come one after the other.
 describe("photos sent together", () => {
   const image = { base64: "AQID", mediaType: "image/png" };
   const album = (id: string, caption?: string) => ({
@@ -229,49 +318,91 @@ describe("photos sent together", () => {
     ...(caption ? { caption } : {}),
   });
 
-  it("are one meal, estimated from all of them and the caption", async () => {
+  it("are one meal, estimated again with each photo and the caption", async () => {
     const bot = createBot();
-    bot.estimator.willReturn(estimateOf("Protein bar", 210, 20));
-
-    await Promise.all([
-      bot.send(album("bar", "half the bar")),
-      bot.send(album("label")),
-      bot.send(album("back")),
-    ]);
-
-    expect(bot.telegram.downloads).toEqual(["bar", "label", "back"]);
-    expect(bot.estimator.estimates).toEqual([{ images: [image, image, image], text: "half the bar" }]);
-    expect(await meals()).toMatchObject([{ description: "Protein bar", user_text: "half the bar" }]);
-    expect(bot.telegram.sent).toHaveLength(1);
-    // A reply to any of the photos reaches the meal.
-    const [meal] = await meals();
-    expect((await links()).filter((link) => link.message_id < 1000)).toEqual(
-      [1, 2, 3].map((message_id) => ({ message_id, meal_id: meal!.id })),
+    bot.estimator.willReturn(
+      estimateOf("Bar", 250, 15),
+      estimateOf("Protein bar", 210, 20),
+      estimateOf("Half a protein bar", 105, 10),
     );
+
+    await bot.send(album("bar", "half the bar"));
+    await bot.send(album("label"));
+    await bot.send(album("back"));
+
+    expect(bot.estimator.estimates).toEqual([
+      { images: [image], text: "half the bar" },
+      { images: [image, image], text: "half the bar" },
+      { images: [image, image, image], text: "half the bar" },
+    ]);
+    expect(await meals()).toMatchObject([
+      { description: "Half a protein bar", calories: 105, user_text: "half the bar" },
+    ]);
+    expect(bot.telegram.sent.map((m) => m.text.split("\n")[0])).toEqual([
+      "Bar: 250 kcal, 15 g protein",
+      "Added this photo to the same meal.",
+      "Added this photo to the same meal.",
+    ]);
   });
 
-  it("stay one meal when they arrive one after the other", async () => {
+  it("all lead to the meal when replied to, and /undo removes it whole", async () => {
     const bot = createBot();
     bot.estimator.willReturn(estimateOf("Bar", 250, 15), estimateOf("Protein bar", 210, 20));
+    await bot.send(album("bar"));
+    await bot.send(album("label"));
+    const [meal] = await meals();
+    expect((await links()).map((link) => link.meal_id)).toEqual(Array(4).fill(meal!.id));
+
+    await bot.send({ text: "/undo" });
+
+    expect(await meals()).toEqual([]);
+  });
+
+  it("keep the meal when a later photo cannot be added", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const bot = createBot();
+    bot.estimator.willReturn(estimateOf("Bar", 250, 15), new EstimateError("timeout"), notAMeal);
 
     await bot.send(album("bar"));
     await bot.send(album("label"));
+    await bot.send(album("back"));
 
-    expect(bot.estimator.estimates.map((e) => e.images?.length)).toEqual([1, 2]);
-    expect(await meals()).toMatchObject([{ description: "Protein bar", calories: 210 }]);
-    expect(firstLine(bot)).toMatch(/^Updated your earlier meal\./);
+    const NOT_ADDED = "Couldn't add this photo. The meal is logged without it. Reply to correct it.";
+    expect(bot.telegram.sent.slice(1).map((m) => m.text)).toEqual([NOT_ADDED, NOT_ADDED]);
+    expect(await meals()).toMatchObject([{ description: "Bar", calories: 250 }]);
+
+    // The advice works: a reply to the answer corrects the meal.
+    bot.estimator.willReturn(estimateOf("Protein bar", 210, 20));
+    await bot.send({ text: "210 kcal", reply_to_message: bot.replyTo(lastId(bot)) });
+    expect(await meals()).toMatchObject([{ description: "Protein bar" }]);
+    logged.mockRestore();
+  });
+
+  it.each([
+    ["is no meal", notAMeal],
+    ["cannot be estimated", new EstimateError("timeout")],
+  ])("are still logged when the first photo %s", async (_label, first) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const bot = createBot();
+    bot.estimator.willReturn(first, estimateOf("Protein bar", 210, 20));
+
+    await bot.send(album("label"));
+    await bot.send(album("bar"));
+
+    expect(bot.estimator.estimates.at(-1)).toEqual({ images: [image, image] });
+    expect(await meals()).toMatchObject([{ description: "Protein bar" }]);
+    logged.mockRestore();
   });
 
   it("are one /check with the command as a caption, and log nothing", async () => {
     const bot = createBot();
-    bot.estimator.willReturn(estimateOf("Protein bar", 210, 20));
+    bot.estimator.willReturn(estimateOf("Bar", 250, 15), estimateOf("Protein bar", 210, 20));
 
-    await Promise.all([bot.send(album("bar", "/check half")), bot.send(album("label"))]);
+    await bot.send(album("bar", "/check half"));
+    await bot.send(album("label"));
 
-    expect(bot.estimator.estimates).toEqual([{ images: [image, image], text: "half" }]);
-    expect(bot.telegram.sent).toHaveLength(1);
+    expect(bot.estimator.estimates.at(-1)).toEqual({ images: [image, image], text: "half" });
     expect(await meals()).toEqual([]);
-
     await bot.send({ text: "log it" });
     expect(await meals()).toMatchObject([{ description: "Protein bar", source: "photo" }]);
   });
@@ -279,7 +410,8 @@ describe("photos sent together", () => {
   it("get one answer when another command is the caption", async () => {
     const bot = createBot();
 
-    await Promise.all([bot.send(album("a", "/recipe stew")), bot.send(album("b"))]);
+    await bot.send(album("a", "/recipe stew"));
+    await bot.send(album("b"));
 
     expect(bot.telegram.sent.map((m) => m.text)).toEqual([
       "Only /check works as a photo caption. Send other commands as text.",
@@ -287,17 +419,21 @@ describe("photos sent together", () => {
     expect(bot.estimator.estimates).toEqual([]);
   });
 
-  it("get one answer when they cannot be estimated or are no meal", async () => {
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  it("are refused beyond 20 MB, keeping what was logged", async () => {
     const bot = createBot();
-    bot.estimator.willReturn(new EstimateError("timeout"), notAMeal);
+    bot.estimator.willReturn(...Array.from({ length: 4 }, () => estimateOf("Feast", 900, 40)));
+    const file = (n: number) => ({
+      document: { file_id: `d${n}`, mime_type: "image/png", file_size: 5 * 1024 * 1024 },
+      media_group_id: "g1",
+    });
 
-    await Promise.all([bot.send(album("a")), bot.send(album("b"))]);
-    await Promise.all(["a", "b"].map((id) => bot.send({ ...album(id), media_group_id: "g2" })));
+    for (const n of [1, 2, 3, 4, 5]) await bot.send(file(n));
 
-    expect(bot.telegram.sent).toHaveLength(2);
-    expect(await meals()).toEqual([]);
-    logged.mockRestore();
+    expect(bot.estimator.estimates.map((e) => e.images?.length)).toEqual([1, 2, 3, 4]);
+    expect(bot.telegram.lastText).toBe(
+      "Those files are too large together. Send them as photos instead of files.",
+    );
+    expect(await meals()).toHaveLength(1);
   });
 
   it("are two meals when they are two albums", async () => {
@@ -316,10 +452,9 @@ describe("photos sent together", () => {
     await bot.send(album("a"));
 
     await pruneAlbums(env.DB, NOON);
-    expect(await rows("SELECT * FROM albums")).toHaveLength(1);
+    expect(await rows("SELECT * FROM album_photos")).toHaveLength(1);
     await pruneAlbums(env.DB, NOON + 1);
 
-    expect(await rows("SELECT * FROM albums")).toEqual([]);
     expect(await rows("SELECT * FROM album_photos")).toEqual([]);
     expect(await meals()).toHaveLength(1);
   });
@@ -352,7 +487,7 @@ describe("/undo after a correction", () => {
         "Correction undone. Back to: Chicken and rice (700 kcal, 55 g protein).",
         "",
         "Today: 700 kcal · 55 g protein",
-        "/undo again removes the meal.",
+        "/undo again removes Chicken and rice.",
       ].join("\n"),
     );
     expect(await meals()).toEqual(before);
@@ -368,7 +503,7 @@ describe("/undo after a correction", () => {
 
     await bot.send({ text: "/undo", date: NOON + 960 });
     expect(await meals()).toMatchObject([{ description: "Banana" }]);
-    expect(bot.telegram.lastText).toContain("/undo again undoes the correction before it.");
+    expect(bot.telegram.lastText).toContain("/undo again undoes the correction to Banana.");
 
     await bot.send({ text: "/undo", date: NOON + 970 });
     expect(await meals()).toMatchObject([{ description: "Chicken and rice" }]);
@@ -396,7 +531,26 @@ describe("/undo after a correction", () => {
     await bot.send({ text: "/undo", date: at("2026-12-21T18:05:00Z") });
 
     expect((await meals()).map((m) => m.description)).toEqual(["Lunch", "Dinner"]);
-    expect(bot.telegram.lastText).not.toContain("/undo again");
+    expect(bot.telegram.lastText).toContain("/undo again removes Dinner.");
+  });
+
+  it("says what the next /undo does also when that is about another meal", async () => {
+    const bot = createBot();
+    const correctLunch = async (name: string, minutes: number) => {
+      bot.estimator.willReturn(estimateOf(name, 500, 30));
+      await bot.send({ text: name, reply_to_message: bot.replyTo(1000), date: NOON + minutes * 60 });
+    };
+    bot.estimator.willReturn(estimateOf("Lunch", 700, 55));
+    await bot.send({ photo: photo("lunch") });
+    await correctLunch("Lunch 2", 10);
+    bot.estimator.willReturn(estimateOf("Dinner", 900, 60));
+    await bot.send({ photo: photo("dinner"), date: NOON + 6 * HOUR });
+    await correctLunch("Lunch 3", 6 * 60 + 5);
+
+    await bot.send({ text: "/undo", date: NOON + 7 * HOUR });
+    expect(bot.telegram.lastText).toContain("/undo again removes Dinner.");
+    await bot.send({ text: "/undo", date: NOON + 7 * HOUR });
+    expect((await meals()).map((m) => m.description)).toEqual(["Lunch 2"]);
   });
 
   it("leaves /undo with a number as a removal", async () => {

@@ -45,21 +45,21 @@ const MAX_COUNT = 20;
 
 /**
  * Parse having some number of a saved meal: "2 shakes", "2x shake", "shake x2", "1.5 oats" or
- * "half oats".
+ * "half oats". Between two numbers the first is always the count: "2x1" is two of number 1.
  *
  * @param text Text as typed.
  * @returns How many (above 0, at most 20) and the names to look for, likeliest first, or null
  *   if the text has no such form. A name of only digits is the number of a saved meal, and
- *   needs the "x" ("2 x 1", "1 x2"), since "2 1" says nothing.
+ *   needs the "x", since "2 1" says nothing.
  */
 export function parseMultiple(text: string): { count: number; names: string[] } | null {
   const phrase = normalisePhrase(text).replace(/\s+/g, " ");
   const number = "\\d{1,2}(?:[.,]\\d{1,2})?";
-  const before = new RegExp(`^(${number}|${Object.keys(COUNT_WORDS).join("|")})( ?[x×*])? (.+)$`);
+  const before = new RegExp(`^(${number}|${Object.keys(COUNT_WORDS).join("|")})(?:( ?[x×*]) ?| )(.+)$`);
   const after = new RegExp(`^(.+?) ?([x×*]) ?(${number})$`);
   const first = before.exec(phrase);
   const last = after.exec(phrase);
-  // "2 x 1" fits both forms, and means two of number 1.
+  // "2 x 1" fits both forms.
   const [word, times, rest] =
     last && !first?.[2] ? [last[3], last[2], last[1]] : [first?.[1], first?.[2], first?.[3]];
   if (!word || !rest) return null;

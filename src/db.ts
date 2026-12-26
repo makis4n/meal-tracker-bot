@@ -244,7 +244,11 @@ export async function insertMeal(db: D1Database, meal: NewMeal): Promise<number>
  * @param meal New estimate values.
  */
 export async function updateMeal(db: D1Database, id: number, meal: MealUpdate): Promise<void> {
-  await db
+  await updateStatement(db, id, meal).run();
+}
+
+function updateStatement(db: D1Database, id: number, meal: MealUpdate): D1PreparedStatement {
+  return db
     .prepare(
       `UPDATE meals SET description = ?, calories = ?, protein_g = ?, carbs_g = ?, fat_g = ?,
          confidence = ?, note = ?, items_json = ?, source_url = ? WHERE id = ?`,
@@ -260,8 +264,7 @@ export async function updateMeal(db: D1Database, id: number, meal: MealUpdate): 
       meal.items_json,
       meal.source_url,
       id,
-    )
-    .run();
+    );
 }
 
 const MAX_VERSIONS = 10;
@@ -301,8 +304,11 @@ export async function correctMeal(
   at: number,
 ): Promise<void> {
   const versions = [...readVersions(meal), currentVersion(meal)].slice(-MAX_VERSIONS);
-  await updateMeal(db, meal.id, values);
-  await setVersions(db, meal.id, versions, at);
+  // Together, so that the old version cannot be lost if the second fails.
+  await db.batch([
+    updateStatement(db, meal.id, values),
+    versionsStatement(db, meal.id, versions, at),
+  ]);
 }
 
 /**
@@ -316,21 +322,22 @@ export async function undoCorrection(db: D1Database, meal: MealRow): Promise<Mea
   const versions = readVersions(meal);
   const previous = versions.pop();
   if (!previous) return null;
-  await updateMeal(db, meal.id, previous);
-  await setVersions(db, meal.id, versions, previous.corrected_at);
+  await db.batch([
+    updateStatement(db, meal.id, previous),
+    versionsStatement(db, meal.id, versions, previous.corrected_at),
+  ]);
   return getMeal(db, meal.id);
 }
 
-async function setVersions(
+function versionsStatement(
   db: D1Database,
   id: number,
   versions: MealVersion[],
   correctedAt: number | null,
-): Promise<void> {
-  await db
+): D1PreparedStatement {
+  return db
     .prepare("UPDATE meals SET versions_json = ?, corrected_at = ? WHERE id = ?")
-    .bind(versions.length > 0 ? JSON.stringify(versions) : null, correctedAt, id)
-    .run();
+    .bind(versions.length > 0 ? JSON.stringify(versions) : null, correctedAt, id);
 }
 
 /**
@@ -357,6 +364,8 @@ export async function getLastCorrectedMeal(
 export interface AlbumPhoto {
   message_id: number;
   file_id: string;
+  /** Size of the file. */
+  bytes: number;
   caption: string | null;
 }
 
@@ -378,11 +387,11 @@ export async function addAlbumPhoto(
 ): Promise<void> {
   await db
     .prepare(
-      `INSERT OR IGNORE INTO album_photos (chat_id, group_id, message_id, file_id, caption,
-         created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO album_photos (chat_id, group_id, message_id, file_id, bytes,
+         caption, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(chatId, groupId, photo.message_id, photo.file_id, photo.caption, at)
+    .bind(chatId, groupId, photo.message_id, photo.file_id, photo.bytes, photo.caption, at)
     .run();
 }
 
@@ -401,83 +410,12 @@ export async function albumPhotos(
 ): Promise<AlbumPhoto[]> {
   const { results } = await db
     .prepare(
-      `SELECT message_id, file_id, caption FROM album_photos WHERE chat_id = ? AND group_id = ?
+      `SELECT message_id, file_id, bytes, caption FROM album_photos WHERE chat_id = ? AND group_id = ?
        ORDER BY message_id`,
     )
     .bind(chatId, groupId)
     .all<AlbumPhoto>();
   return results;
-}
-
-/**
- * Take on the handling of an album, which one of its messages must do for all of them.
- *
- * @param db Database.
- * @param chatId Chat id.
- * @param groupId Telegram's id for the album.
- * @param at Unix seconds.
- * @returns False if another message has already taken it on.
- */
-export async function claimAlbum(
-  db: D1Database,
-  chatId: number,
-  groupId: string,
-  at: number,
-): Promise<boolean> {
-  const result = await db
-    .prepare("INSERT OR IGNORE INTO albums (chat_id, group_id, created_at) VALUES (?, ?, ?)")
-    .bind(chatId, groupId, at)
-    .run();
-  return result.meta.changes > 0;
-}
-
-/**
- * Record which meal an album was logged as, and from how many photos.
- *
- * @param db Database.
- * @param chatId Chat id.
- * @param groupId Telegram's id for the album.
- * @param mealId Meal id.
- * @param photosUsed Number of photos.
- */
-export async function setAlbumMeal(
-  db: D1Database,
-  chatId: number,
-  groupId: string,
-  mealId: number,
-  photosUsed: number,
-): Promise<void> {
-  await db
-    .prepare("UPDATE albums SET meal_id = ?, photos_used = ? WHERE chat_id = ? AND group_id = ?")
-    .bind(mealId, photosUsed, chatId, groupId)
-    .run();
-}
-
-/**
- * Take on adding late photos to an album that is already logged.
- *
- * @param db Database.
- * @param chatId Chat id.
- * @param groupId Telegram's id for the album.
- * @param photos Number of photos that have arrived.
- * @returns The meal to estimate again, or null if the album is not logged yet or its meal
- *   already accounts for that many photos.
- */
-export async function claimLatePhotos(
-  db: D1Database,
-  chatId: number,
-  groupId: string,
-  photos: number,
-): Promise<number | null> {
-  const row = await db
-    .prepare(
-      `UPDATE albums SET photos_used = ?3
-       WHERE chat_id = ?1 AND group_id = ?2 AND meal_id IS NOT NULL AND photos_used < ?3
-       RETURNING meal_id`,
-    )
-    .bind(chatId, groupId, photos)
-    .first<{ meal_id: number }>();
-  return row?.meal_id ?? null;
 }
 
 /**
@@ -487,10 +425,7 @@ export async function claimLatePhotos(
  * @param olderThanUnix Albums from before this time are removed.
  */
 export async function pruneAlbums(db: D1Database, olderThanUnix: number): Promise<void> {
-  await db.batch([
-    db.prepare("DELETE FROM album_photos WHERE created_at < ?").bind(olderThanUnix),
-    db.prepare("DELETE FROM albums WHERE created_at < ?").bind(olderThanUnix),
-  ]);
+  await db.prepare("DELETE FROM album_photos WHERE created_at < ?").bind(olderThanUnix).run();
 }
 
 /**

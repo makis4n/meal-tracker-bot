@@ -138,6 +138,8 @@ export interface Estimator {
     /** Photos of one meal, or none. */
     images?: { base64: string; mediaType: string }[];
     text?: string;
+    /** What one portion of a recipe that `text` speaks of comes to. */
+    recipe?: string;
   }): Promise<Remembering<MealEstimate>>;
   revise(previous: MealEstimate, correction: string): Promise<Remembering<MealEstimate>>;
   /**
@@ -171,6 +173,8 @@ export interface Estimator {
     ingredients: string[];
     /** Swaps the bot has just offered for a removed ingredient, or none. */
     offered: string[];
+    /** What was logged or checked after the recipe, if anything. */
+    since?: string;
   }): Promise<AfterRecipe>;
   /** Apply the change the user asked for to a recipe written for `request`. */
   reviseRecipe(input: {
@@ -469,7 +473,7 @@ function estimatorWith(
       );
     },
 
-    async estimate({ images = [], text }) {
+    async estimate({ images = [], text, recipe }) {
       const content: Anthropic.Beta.BetaContentBlockParam[] = [];
       for (const image of images) {
         content.push({
@@ -481,7 +485,10 @@ function estimatorWith(
           },
         });
       }
-      const wrote = text ? `What the user wrote about this meal: ${text}` : "Estimate this meal.";
+      const words = text ? `What the user wrote about this meal: ${text}` : "Estimate this meal.";
+      const wrote = recipe
+        ? `${words}\n\nThis meal includes a recipe of theirs. One portion of it is: ${recipe}. Use these figures for it, scaled to what they ate, as one item.`
+        : words;
       content.push({ type: "text", text: images.length > 1 ? `${ALBUM_NOTE}\n\n${wrote}` : wrote });
       return dropEmptyRemember(await mealRequest(MealAnswerSchema, content, Boolean(text)));
     },
@@ -592,7 +599,7 @@ Amounts the user fixed in the original request stay fixed unless the change says
       return dropEmptyRemember(answer);
     },
 
-    routeAfterRecipe({ text, title, portions, ingredients, offered }) {
+    routeAfterRecipe({ text, title, portions, ingredients, offered, since }) {
       const offer =
         offered.length > 0
           ? `\nThe bot then offered these in place of an ingredient the user removed: ${offered.join(", ")}.`
@@ -600,7 +607,7 @@ Amounts the user fixed in the original request stay fixed unless the change says
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         {
           type: "text",
-          text: `The recipe just given: ${title}, which makes ${portions} ${portions === 1 ? "portion" : "portions"}. Its ingredients: ${ingredients.join(", ")}.${offer}
+          text: `The recipe just given: ${title}, which makes ${portions} ${portions === 1 ? "portion" : "portions"}. Its ingredients: ${ingredients.join(", ")}.${offer}${since ? `\nAfter the recipe, the user logged or checked: ${since}.` : ""}
 
 The user's message: ${text}`,
         },
