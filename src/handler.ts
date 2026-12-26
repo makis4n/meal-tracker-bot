@@ -649,7 +649,7 @@ async function logLatestRecipe(
   // Only a sign that it may be about the recipe. The model decides, knowing what was logged.
   if (!namesRecipe(text, recipe.title) && !PORTION_WORDS.test(text)) return false;
   await showTyping(message, deps);
-  let answer: AfterRecipe;
+  let answer: Awaited<ReturnType<typeof askAboutRecipe>>;
   try {
     answer = await askAboutRecipe(recipe, text, message, deps);
   } catch (error) {
@@ -659,29 +659,35 @@ async function logLatestRecipe(
   }
   if (answer.kind === "ate_recipe") await logRecipe(recipe, answer.portions, message, deps);
   else if (answer.kind === "ate_with_other_food") await logWithRecipe(recipe, text, message, deps);
-  else if (answer.kind === "corrects_meal" && meal) await correctMeal(meal, text, message, deps);
+  else if (answer.correctedMeal) await correctMeal(answer.correctedMeal, text, message, deps);
   else return false;
   return true;
 }
 
-/** What was logged or checked last after a recipe, as the end of "After the recipe, the user …". */
-async function afterTheRecipe(
+/**
+ * What happened after a recipe that a message may be about: the meals of today that it may
+ * correct, newest first, or a meal that was checked last. A meal of another day is only
+ * corrected by a reply to it.
+ */
+async function sinceRecipe(
   recipe: store.RecipeRow,
   message: TelegramMessage,
   deps: Deps,
-): Promise<string | undefined> {
-  const meal = await store.getLatestMeal(deps.db, message.chat.id);
-  const row = await store.getLatestAside(deps.db, message.chat.id);
-  const ago = (at: number) => `${Math.round((message.date - at) / 60)} minutes ago`;
-  if (row && row.created_at > recipe.created_at && row.created_at > (meal?.logged_at ?? 0)) {
-    const aside = readAside(row);
-    const what =
-      aside?.kind === "check" ? `checked, but did not log, ${aside.estimate.description}` : null;
-    if (what) return `${what}, ${ago(row.created_at)}`;
-    if (aside) return `asked what to order at a restaurant, ${ago(row.created_at)}`;
-  }
-  if (!meal || meal.logged_at <= recipe.created_at) return undefined;
-  return `logged this meal: ${meal.description}, ${Math.round(meal.calories)} kcal, ${ago(meal.logged_at)}`;
+): Promise<{ meals: store.MealRow[]; checked: string | null }> {
+  const { db, config } = deps;
+  const chatId = message.chat.id;
+  const today = await store.mealsForDate(db, chatId, localDate(message.date, config.timeZone));
+  const meals = today.filter((meal) => meal.logged_at > recipe.created_at).reverse();
+  const row = await store.getLatestAside(db, chatId);
+  const isLast =
+    row !== null &&
+    row.created_at > recipe.created_at &&
+    row.created_at > (meals[0]?.logged_at ?? 0) &&
+    message.date - row.created_at <= FOLLOW_UP_WINDOW_SECONDS;
+  const aside = isLast ? readAside(row) : null;
+  // "Only half a portion" right after a check is about the check, which changes no meal.
+  if (aside) return { meals: [], checked: aside.kind === "check" ? aside.estimate.description : null };
+  return { meals, checked: null };
 }
 
 /** Log a meal that a recipe is part of, giving the model the recipe's own numbers for it. */
@@ -707,18 +713,26 @@ async function askAboutRecipe(
   text: string,
   message: TelegramMessage,
   deps: Deps,
-): Promise<AfterRecipe> {
-  const since = await afterTheRecipe(row, message, deps);
-  return deps.estimator.routeAfterRecipe({
+): Promise<AfterRecipe & { correctedMeal: store.MealRow | null }> {
+  const { meals, checked } = await sinceRecipe(row, message, deps);
+  const minutesSince = (at: number) => Math.round((message.date - at) / 60);
+  const answer = await deps.estimator.routeAfterRecipe({
     text,
     title: row.title,
     portions: row.portions,
     ingredients: (storedRecipe(row)?.recipe.ingredients ?? []).map((item) => item.name),
     // Without these, a bare "courgette" after "you could use courgette" looks like a meal.
     offered: lastOffered(row.request),
-    minutesAgo: Math.round((message.date - row.created_at) / 60),
-    ...(since === undefined ? {} : { since }),
+    minutesAgo: minutesSince(row.created_at),
+    logged: meals.map(
+      (meal) =>
+        `${meal.description}, ${Math.round(meal.calories)} kcal, ${minutesSince(meal.logged_at)} minutes ago`,
+    ),
+    ...(checked === null ? {} : { checked }),
   });
+  const correctedMeal =
+    answer.kind === "corrects_meal" ? (meals[answer.corrected - 1] ?? meals[0] ?? null) : null;
+  return { ...answer, correctedMeal };
 }
 
 /** Log portions of a recipe with the numbers it was given with, without estimating them. */
@@ -1674,7 +1688,7 @@ async function routeAfterRecipe(
   }
   const startedAt = clock(deps);
   await showTyping(message, deps);
-  let answer: AfterRecipe;
+  let answer: Awaited<ReturnType<typeof askAboutRecipe>>;
   try {
     answer = await askAboutRecipe(row, text, message, deps);
   } catch (error) {
@@ -1688,16 +1702,14 @@ async function routeAfterRecipe(
       await store.linkRecipeMessage(deps.db, message.chat.id, sent.message_id, row.id);
       return;
     }
-    answer = { kind: "meal", portions: 0 };
+    answer = { kind: "meal", portions: 0, corrected: 0, correctedMeal: null };
   }
-  const { kind, portions } = answer;
-  const latest = await store.getLatestMeal(deps.db, message.chat.id);
-  const later = latest && latest.logged_at > row.created_at ? latest : null;
+  const { kind, portions, correctedMeal } = answer;
   if (kind === "ate_recipe") await logRecipe(row, portions, message, deps);
   else if (kind === "ate_with_other_food") await logWithRecipe(row, text, message, deps);
-  else if (kind === "corrects_meal" && later) await correctMeal(later, text, message, deps);
+  else if (correctedMeal) await correctMeal(correctedMeal, text, message, deps);
   else if (kind === "recipe_change") await changeRecipe(row, text, message, deps, startedAt);
-  else if (kind === "meal" || kind === "corrects_meal") await logText(text, message, deps, true);
+  else if (kind === "meal") await logText(text, message, deps, true);
   else await reply(message, NOT_A_MEAL_AFTER_RECIPE, deps);
 }
 

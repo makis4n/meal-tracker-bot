@@ -133,8 +133,8 @@ const recipeCalls: Call[] = [
   ],
   [
     "routeAfterRecipe",
-    { kind: "recipe_change", portions: 0 },
-    (e) => e.routeAfterRecipe({ text: "no egg", title: "Rice", portions: 1, ingredients: [], offered: [], minutesAgo: 5 }),
+    { kind: "recipe_change", portions: 0, corrected: 0 },
+    (e) => e.routeAfterRecipe({ text: "no egg", title: "Rice", portions: 1, ingredients: [], offered: [], minutesAgo: 5, logged: [] }),
   ],
 ];
 

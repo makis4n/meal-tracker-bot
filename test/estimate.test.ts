@@ -139,7 +139,7 @@ describe("routing a message sent after a recipe", () => {
             type: "message",
             role: "assistant",
             model: "test-model",
-            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change", portions: 0 }) }],
+            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change", portions: 0, corrected: 0 }) }],
             stop_reason: "end_turn",
             usage: { input_tokens: 1, output_tokens: 1 },
           })
@@ -154,9 +154,10 @@ describe("routing a message sent after a recipe", () => {
       ingredients: ["Rice", "Eggs"],
       offered: [],
       minutesAgo: 5,
+      logged: [],
     });
 
-    expect(answer).toEqual({ kind: "recipe_change", portions: 0 });
+    expect(answer).toEqual({ kind: "recipe_change", portions: 0, corrected: 0 });
     expect(calls[0]?.body).toMatchObject({
       system: AFTER_RECIPE_SYSTEM_PROMPT,
       output_config: { effort: "low" },
@@ -184,7 +185,7 @@ describe("routing a message sent after a short answer", () => {
             type: "message",
             role: "assistant",
             model: "test-model",
-            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change", portions: 0 }) }],
+            content: [{ type: "text", text: JSON.stringify({ kind: "recipe_change", portions: 0, corrected: 0 }) }],
             stop_reason: "end_turn",
             usage: { input_tokens: 1, output_tokens: 1 },
           })
@@ -199,6 +200,7 @@ describe("routing a message sent after a short answer", () => {
       ingredients: ["Chicken"],
       offered: ["courgette (160 g)", "baby corn (150 g)"],
       minutesAgo: 5,
+      logged: [],
     });
 
     const { messages } = calls[0]?.body as { messages: { content: { text: string }[] }[] };
@@ -234,7 +236,7 @@ describe("what the model is told about a recipe that was eaten", () => {
   });
 
   it("includes what was logged after the recipe when asking what a message is about", async () => {
-    const calls = answerWith({ kind: "meal", portions: 0 });
+    const calls = answerWith({ kind: "meal", portions: 0, corrected: 0 });
 
     await make().routeAfterRecipe({
       text: "had the chili",
@@ -243,10 +245,11 @@ describe("what the model is told about a recipe that was eaten", () => {
       ingredients: ["Turkey"],
       offered: [],
       minutesAgo: 90,
-      since: "logged this meal: Rice, 200 kcal, 5 minutes ago",
+      logged: ["Rice, 200 kcal, 5 minutes ago", "Turkey chili, 725 kcal, 30 minutes ago"],
+      checked: "Burger",
     });
 
-    expect(textOf(calls[0]?.body)).toContain("\nAfter the recipe, the user logged this meal: Rice, 200 kcal, 5 minutes ago.\n");
+    expect(textOf(calls[0]?.body)).toContain("\nMeals logged today after the recipe:\n1. Rice, 200 kcal, 5 minutes ago\n2. Turkey chili, 725 kcal, 30 minutes ago\nChecked after that, but not logged: Burger\n");
   });
 
   it("says that several photos are of one meal", async () => {

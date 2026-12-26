@@ -402,6 +402,7 @@ describe("messages around a recipe", () => {
         ingredients: friedRice.ingredients.map((item) => item.name),
         offered: [],
         minutesAgo: 0,
+        logged: [],
       },
     ]);
     expect(bot.estimator.recipeRevisions).toMatchObject([

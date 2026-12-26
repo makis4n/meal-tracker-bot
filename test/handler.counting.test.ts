@@ -147,10 +147,63 @@ describe("eating a recipe", () => {
 
     expect(bot.estimator.routings.at(-1)).toMatchObject({
       minutesAgo: 60 + minutes,
-      since: expect.stringMatching(`^logged this meal: ${name}, \\d+ kcal, ${minutes} minutes ago$`),
+      logged: [expect.stringMatching(`^${name}, \\d+ kcal, ${minutes} minutes ago$`)],
     });
     expect(bot.estimator.revisions).toMatchObject([{ correction: text }]);
     expect(await meals()).toMatchObject([{ description: "Half", calories: 400 }]);
+  });
+
+  it("corrects the meal the model points at, not simply the last one", async () => {
+    const { bot } = await withChili();
+    await bot.send({ text: "log it", date: NOON + 1800 });
+    bot.estimator.willReturn(estimateOf("Yogurt", 150, 15));
+    await bot.send({ photo: photo("yogurt"), date: NOON + 3000 });
+    bot.estimator.willRoute({ kind: "corrects_meal", corrected: 2 });
+    bot.estimator.willReturn(estimateOf("Half a portion of chili", 363, 28));
+
+    await bot.send({ text: "the chili was only half a portion", date: NOON + 3300 });
+
+    expect(bot.estimator.routings.at(-1)!.logged).toEqual([
+      "Yogurt, 150 kcal, 5 minutes ago",
+      "Turkey chili, 725 kcal, 25 minutes ago",
+    ]);
+    expect((await meals()).map((m) => m.calories)).toEqual([363, 150]);
+  });
+
+  it("never offers yesterday's meals for correction, and logs the same words anew", async () => {
+    const { bot } = await withChili();
+    bot.estimator.willRoute({ kind: "ate_recipe", portions: 1 }, { kind: "ate_recipe", portions: 1 });
+    await bot.send({ text: "ate one portion", date: NOON + HOUR });
+
+    await bot.send({ text: "ate one portion", date: NOON + 25 * HOUR });
+
+    expect(bot.estimator.routings.at(-1)!.logged).toEqual([]);
+    expect((await meals()).map((m) => m.local_date)).toEqual(["2026-12-21", "2026-12-22"]);
+  });
+
+  it("leaves yesterday's meal alone even if the model says it is corrected", async () => {
+    const { bot } = await withChili();
+    await bot.send({ text: "log it", date: NOON + HOUR });
+    const before = await meals();
+    bot.estimator.willRoute("corrects_meal");
+    bot.estimator.willReturn(notAMeal);
+
+    await bot.send({ text: "only half a portion", date: NOON + 25 * HOUR });
+
+    expect(await meals()).toEqual(before);
+  });
+
+  it("changes no meal when the last thing was a check", async () => {
+    const { bot } = await withChili();
+    await bot.send({ text: "log it", date: NOON + 1800 });
+    const before = await meals();
+    bot.estimator.willReturn(estimateOf("Rice", 200, 4), notAMeal);
+    await bot.send({ text: "/check rice", date: NOON + 2400 });
+    bot.estimator.willRoute("corrects_meal");
+
+    await bot.send({ text: "only half a portion", date: NOON + 2500 });
+
+    expect(await meals()).toEqual(before);
   });
 
   it("corrects the logged portion also from a reply to the recipe", async () => {
@@ -208,7 +261,7 @@ describe("eating a recipe", () => {
 
     await bot.send({ text: "ate one portion of the turkey chili", date: NOON + 1200 });
 
-    expect(bot.estimator.routings).toMatchObject([{ since: "checked, but did not log, Rice, 10 minutes ago" }]);
+    expect(bot.estimator.routings).toMatchObject([{ logged: [], checked: "Rice" }]);
     expect(firstLine(bot)).toBe(ONE_PORTION);
   });
 
