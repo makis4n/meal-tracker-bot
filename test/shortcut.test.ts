@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { addMember, saveMeal } from "../src/db";
 import { logFromShortcut } from "../src/handler";
 import worker from "../src/index";
+import type { Recipe } from "../src/recipe";
 import { at, createBot, estimateOf, links, meals, NOON, OWNER, rows } from "./helpers";
 import { stubFetch } from "./network";
 
@@ -27,6 +28,19 @@ const savedShake = (chatId = OWNER, name = "protein", calories = 120) =>
     },
     NOON,
   );
+
+const CURRY: Recipe = {
+  is_recipe: true,
+  title: "Curry",
+  portions: 2,
+  ingredients: [
+    { name: "Chicken", grams: 400, measure: "", calories: 480, protein_g: 90 },
+    { name: "Rice", grams: 200, measure: "", calories: 700, protein_g: 14 },
+  ],
+  steps: ["Cook it."],
+  note: "",
+  user_set_portions: false,
+};
 
 /** Send /key as the owner and read the key from the answer. */
 async function newKey({ send, telegram } = createBot()): Promise<string> {
@@ -158,14 +172,15 @@ describe("POST /log", () => {
   });
 
   it.each([
-    ["an unknown name", '{"meal":"protien"}', 'Your shortcut sent "protien", which isn\'t a saved meal.'],
-    ["a number", '{"meal":"1"}', "Your shortcut sent no meal name."],
-    ["a command", '{"meal":"/undo"}', "Your shortcut sent no meal name."],
-    ["no name", "{}", "Your shortcut sent no meal name."],
-    ["a name that is not text", '{"meal":1}', "Your shortcut sent no meal name."],
-    ["null", "null", "Your shortcut sent no meal name."],
-    ["broken JSON", "{", "Your shortcut sent no meal name."],
-  ])("says so in the chat and logs nothing for %s", async (_label, body, text) => {
+    ["an unknown name", '{"meal":"protien"}'],
+    ["a link", '{"meal":"https://evil.example"}'],
+    ["a number", '{"meal":"1"}'],
+    ["a command", '{"meal":"/undo"}'],
+    ["no name", "{}"],
+    ["a name that is not text", '{"meal":1}'],
+    ["null", "null"],
+    ["broken JSON", "{"],
+  ])("says so in the chat, without quoting it, and logs nothing for %s", async (_label, body) => {
     await savedShake();
     const key = await newKey();
     const sent = stubSend();
@@ -173,7 +188,12 @@ describe("POST /log", () => {
     const response = await tap(key, body);
 
     expect(response.status).toBe(404);
-    expect(sent()).toEqual([{ chat_id: OWNER, text: `${text} /meals lists them.` }]);
+    expect(sent()).toEqual([
+      {
+        chat_id: OWNER,
+        text: "Your shortcut didn't send the name of a saved meal, so nothing was logged. /meals lists them.",
+      },
+    ]);
     expect(await meals()).toEqual([]);
   });
 
@@ -220,5 +240,82 @@ describe("a meal logged by a shortcut", () => {
     expect(await meals()).toMatchObject([{ description: "Whey shake", calories: 120 }]);
     await send({ text: "/undo" });
     expect(await meals()).toEqual([]);
+  });
+
+  it("counts towards today when the saved meal's name starts with a day", async () => {
+    await savedShake(OWNER, "sunday: roast");
+    const { deps } = createBot(() => NOON * 1000);
+
+    await logFromShortcut("sunday: roast", deps);
+
+    expect(await meals()).toMatchObject([
+      { local_date: "2026-12-21", user_text: "sunday: roast" },
+    ]);
+  });
+});
+
+// Telegram waits with a chat's next message until the last one is answered. A tap does not wait.
+describe("a tap while the bot is still answering a message", () => {
+  /** A bot whose next call of `method` is interrupted by a tap, some seconds after the message. */
+  function tappedDuring(method: "suggest" | "revise" | "recipe") {
+    const bot = createBot(() => (NOON + 5) * 1000);
+    const original = bot.estimator[method].bind(bot.estimator) as (...args: unknown[]) => unknown;
+    vi.spyOn(bot.estimator, method).mockImplementationOnce((async (...args: unknown[]) => {
+      await logFromShortcut("protein", bot.deps);
+      return original(...args);
+    }) as never);
+    return bot;
+  }
+
+  it("leaves a number after /suggest to pick an option", async () => {
+    await savedShake();
+    await savedShake(OWNER, "oats", 300);
+    const { estimator, send } = tappedDuring("suggest");
+    const option = (name: string, calories: number) => ({
+      name,
+      calories,
+      protein_g: 30,
+      carbs_g: 20,
+      fat_g: 10,
+      carbs_fat_estimated: false,
+      estimated: false,
+      reason: "",
+    });
+    estimator.willSuggest({
+      found: true,
+      restaurant: "Diner",
+      options: [option("Burger", 700), option("Salad", 400)],
+      note: "",
+    });
+
+    await send({ text: "/suggest diner" });
+    await send({ text: "2", date: NOON + 60 });
+
+    expect((await meals()).map((meal) => meal.description)).toEqual(["Whey shake", "Salad"]);
+  });
+
+  it("lets /undo take back the correction that was answered last", async () => {
+    await savedShake();
+    const { estimator, replyTo, send, telegram } = tappedDuring("revise");
+    estimator.willReturn(estimateOf("Lunch", 500, 30), estimateOf("Big lunch", 1000, 60));
+    await send({ text: "lunch" });
+
+    await send({ text: "double", reply_to_message: replyTo(telegram.sent[0]?.messageId ?? 0) });
+    await send({ text: "/undo", date: NOON + 60 });
+
+    expect((await meals()).map((meal) => meal.description)).toEqual(["Lunch", "Whey shake"]);
+  });
+
+  it("lets /save keep the recipe that was answered last", async () => {
+    await savedShake();
+    const { estimator, send } = tappedDuring("recipe");
+    estimator.willCook(CURRY);
+
+    await send({ text: "/recipe curry" });
+    await send({ text: "/save dinner", date: NOON + 60 });
+
+    expect(await rows("SELECT description FROM saved_meals WHERE name = 'dinner'")).toEqual([
+      { description: "Curry" },
+    ]);
   });
 });

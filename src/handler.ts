@@ -122,6 +122,8 @@ const ESTIMATE_FAILED = "Couldn't estimate that. Try again, or describe it in mo
 const CORRECTION_FAILED = "Couldn't apply that correction. Reply again to retry.";
 const NO_MEAL_TO_CORRECT =
   "That isn't a logged meal. To log something new, send it without replying.";
+const NOT_SAVED_BY_TAP =
+  "Your shortcut didn't send the name of a saved meal, so nothing was logged. /meals lists them.";
 const ALREADY_LOGGED = "That one is already logged.";
 const CHECK_REPLY_HINT =
   'Send "log it" to log that meal, say what to change in it, or /check another.';
@@ -394,14 +396,13 @@ export async function logFromShortcut(text: string, deps: Deps): Promise<boolean
   const name = normaliseMealName(text);
   const saved = name === null ? null : await store.getSavedMeal(deps.db, chatId, name);
   if (!saved) {
-    const said = name === null ? "no meal name" : `"${name}", which isn't a saved meal`;
-    await deps.telegram.sendMessage(chatId, `Your shortcut sent ${said}. /meals lists them.`);
+    // Not quoted: with a leaked key, someone could send the owner any text or link this way.
+    await deps.telegram.sendMessage(chatId, NOT_SAVED_BY_TAP);
     return false;
   }
   const tap: MessageOrTap = {
     chat: { id: chatId, type: "private" },
     date: Math.floor((deps.now ?? Date.now)() / 1000),
-    text: saved.name,
   };
   await logSaved(saved, tap, deps);
   return true;
@@ -1429,6 +1430,15 @@ async function logPhotos(
   if (estimate.is_meal && text) await learn("food", estimate.remember, message, deps);
 }
 
+/**
+ * The time to file an answer under: that of its message, or of a meal logged since. A tap on a
+ * shortcut can log one while the model works on the message, and the answer comes after it.
+ */
+async function answeredAt(sentAt: number, chatId: number, deps: Deps): Promise<number> {
+  const latest = await store.getLatestMeal(deps.db, chatId);
+  return Math.max(sentAt, latest?.logged_at ?? 0);
+}
+
 /** What /undo would undo now: the last correction or the last meal, whichever came later. */
 async function nextUndo(
   chatId: number,
@@ -1628,6 +1638,8 @@ async function suggestOrder(
     await reply(message, [NO_MENU, suggestions.note].filter(Boolean).join(" "), deps);
     return;
   }
+  // Again, because a tap on a shortcut during the search clears it.
+  await store.markAside(deps.db, chatId, message.date);
   const sent = await reply(message, formatSuggestions({ suggestions, budget, light: plan?.light }), deps);
   const shown: SuggestPayload = {
     restaurant: suggestions.restaurant,
@@ -1709,7 +1721,8 @@ async function logSaved(
     logged_at: message.date,
     // The meals table allows only 'photo' and 'text'.
     source: "text",
-    user_text: message.text ?? null,
+    // A tap has no text. It is not given the name as one, since a name may start with a day.
+    user_text: message.text ?? meal.name,
   });
   await replyWithEstimate(mealId, store.rowToEstimate(meal), values, date, message, deps);
 }
@@ -1999,7 +2012,7 @@ async function cookRecipe(
     chat_id: message.chat.id,
     request_message_id: message.message_id,
     reply_message_id: sent.message_id,
-    created_at: message.date,
+    created_at: await answeredAt(message.date, message.chat.id, deps),
     title: recipe.title,
     portions,
     calories: portion.calories,
@@ -2193,7 +2206,8 @@ async function applyCorrection(
     return;
   }
   const date = correctedDay(current, estimate.days_ago, message, deps);
-  await store.correctMeal(deps.db, current, values, message.edit_date ?? message.date, date);
+  const at = await answeredAt(message.edit_date ?? message.date, message.chat.id, deps);
+  await store.correctMeal(deps.db, current, values, at, date);
   await replyWithEstimate(meal.id, estimate, values, date, message, deps, "correction");
 }
 

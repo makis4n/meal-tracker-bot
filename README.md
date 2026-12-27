@@ -107,8 +107,9 @@ A shortcut can log a saved meal without opening Telegram. Only the owner can do 
    - Method: POST
    - Headers: `Authorization`, with the key as its value
    - Request Body: JSON, with a Text field `meal` and the saved meal's name as its value
-4. Name the shortcut, run it once and allow it to connect.
-5. Add a Shortcuts widget to the Home Screen and choose the shortcut.
+4. Add the action Show Notification with Contents of URL as its text. It is the only sign of a key that has been replaced, or of an answer that Telegram did not deliver.
+5. Name the shortcut, run it once and allow it to connect.
+6. Add a Shortcuts widget to the Home Screen and choose the shortcut.
 
 The bot answers in Telegram as if you had typed the name. For another meal, duplicate the shortcut and change the name. Each tap logs the meal once more, and `/undo` removes the last one.
 
