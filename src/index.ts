@@ -1,5 +1,6 @@
 import {
   getChatSettings,
+  getLogKeyHash,
   getTargets,
   listMembers,
   markSummaryHandled,
@@ -13,8 +14,8 @@ import {
 import type { AppEnv } from "./env";
 import { createEstimator } from "./estimate";
 import { formatDaySummary } from "./format";
-import { handleUpdate, type Deps } from "./handler";
-import { secretsMatch } from "./secret";
+import { handleUpdate, logFromShortcut, type Deps } from "./handler";
+import { hashKey, secretsMatch } from "./secret";
 import { createTelegramApi, type TelegramUpdate } from "./telegram";
 import { localDate, localMinutes, mealDate } from "./time";
 
@@ -42,27 +43,12 @@ async function hasValidSecret(request: Request, secret: string): Promise<boolean
   return secretsMatch(header, secret);
 }
 
-async function handleWebhook(
-  request: Request,
-  env: AppEnv,
-  ctx: ExecutionContext,
-): Promise<Response> {
-  if (!(await hasValidSecret(request, env.TELEGRAM_WEBHOOK_SECRET))) {
-    return new Response("unauthorized", { status: 401 });
-  }
-
-  let update: TelegramUpdate;
-  try {
-    update = await request.json<TelegramUpdate>();
-  } catch {
-    return new Response("bad request", { status: 400 });
-  }
-
+function createDeps(env: AppEnv): Deps {
   const allowedUserId = ownerId(env);
   if (allowedUserId === null) {
     console.warn("ALLOWED_USER_ID is not set to a positive integer; the owner has no access");
   }
-  const deps: Deps = {
+  return {
     db: env.DB,
     telegram: createTelegramApi(env.TELEGRAM_BOT_TOKEN),
     estimator: createEstimator({
@@ -81,8 +67,65 @@ async function handleWebhook(
       defaultSummaryMinutes: defaultSummaryMinutes(env),
     },
   };
+}
 
-  const work = handleUpdate(update, deps).catch((error: unknown) => {
+/** Whether a request carries the owner's key from /key. */
+async function hasOwnerKey(request: Request, env: AppEnv): Promise<boolean> {
+  const owner = ownerId(env);
+  // In a header, because Cloudflare's logs keep the address but hide this header's value.
+  const key = request.headers.get("Authorization")?.replace(/^Bearer /i, "").trim();
+  if (owner === null || !key) return false;
+  const hash = await getLogKeyHash(env.DB, owner);
+  return hash !== null && secretsMatch(await hashKey(key), hash);
+}
+
+/** Log a saved meal for a shortcut, which sends its name as JSON: {"meal": "protein"}. */
+async function handleShortcut(
+  request: Request,
+  env: AppEnv,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  if (!(await hasOwnerKey(request, env))) {
+    return new Response("Wrong key. Send /key to the bot for a new one.", { status: 401 });
+  }
+  const body: unknown = await request.json().catch(() => null);
+  const meal = body !== null && typeof body === "object" && "meal" in body ? body.meal : null;
+
+  const work = logFromShortcut(typeof meal === "string" ? meal : "", createDeps(env)).then(
+    (logged) =>
+      logged
+        ? new Response("Logged.")
+        : new Response("No saved meal has that name.", { status: 404 }),
+    (error: unknown) => {
+      console.error("Logging from a shortcut failed", error);
+      // It may have failed after the meal was stored, and a second tap would count it twice.
+      return new Response("Something went wrong. Check /today before you try again.", {
+        status: 500,
+      });
+    },
+  );
+  // Finishes the work even if the phone hangs up.
+  ctx.waitUntil(work);
+  return work;
+}
+
+async function handleWebhook(
+  request: Request,
+  env: AppEnv,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  if (!(await hasValidSecret(request, env.TELEGRAM_WEBHOOK_SECRET))) {
+    return new Response("unauthorized", { status: 401 });
+  }
+
+  let update: TelegramUpdate;
+  try {
+    update = await request.json<TelegramUpdate>();
+  } catch {
+    return new Response("bad request", { status: 400 });
+  }
+
+  const work = handleUpdate(update, createDeps(env)).catch((error: unknown) => {
     console.error("Update handling failed", error);
   });
   // waitUntil work is cancelled 30 s after the response, too short for some Claude calls,
@@ -140,6 +183,9 @@ export default {
     if (request.method === "GET" && pathname === "/") return new Response("ok");
     if (request.method === "POST" && pathname === "/telegram/webhook") {
       return handleWebhook(request, env, ctx);
+    }
+    if (request.method === "POST" && pathname === "/log") {
+      return handleShortcut(request, env, ctx);
     }
     return new Response("not found", { status: 404 });
   },

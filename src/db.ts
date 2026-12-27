@@ -1429,3 +1429,41 @@ export async function countJoinAttempt(
 export async function pruneJoinAttempts(db: D1Database, olderThanUnix: number): Promise<void> {
   await db.prepare("DELETE FROM join_attempts WHERE window_start < ?").bind(olderThanUnix).run();
 }
+
+/**
+ * Give someone a key for logging saved meals from a shortcut. It replaces the one they had.
+ *
+ * @param db Database.
+ * @param userId Telegram user id.
+ * @param keyHash Hash of the key.
+ * @param at Unix seconds.
+ */
+export async function setLogKey(
+  db: D1Database,
+  userId: number,
+  keyHash: string,
+  at: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO log_keys (user_id, key_hash, created_at) VALUES (?, ?, ?)
+       ON CONFLICT (user_id) DO UPDATE SET
+         key_hash = excluded.key_hash, created_at = excluded.created_at`,
+    )
+    .bind(userId, keyHash, at)
+    .run();
+}
+
+/**
+ * Load the hash of someone's key for logging from a shortcut.
+ *
+ * @param db Database.
+ * @param userId Telegram user id.
+ * @returns The hash, or null if they have no key.
+ */
+export async function getLogKeyHash(db: D1Database, userId: number): Promise<string | null> {
+  return db
+    .prepare("SELECT key_hash FROM log_keys WHERE user_id = ?")
+    .bind(userId)
+    .first<string>("key_hash");
+}

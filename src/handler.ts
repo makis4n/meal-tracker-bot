@@ -96,6 +96,9 @@ export interface Deps {
   now?: () => number;
 }
 
+/** A message, or a tap on a shortcut, which has no message in the chat. */
+type MessageOrTap = Omit<TelegramMessage, "message_id"> & { message_id?: number };
+
 // All photos of an album go into one request, and a Worker has 128 MB of memory.
 const MAX_ALBUM_BYTES = 20 * 1024 * 1024;
 const ALBUM_TOO_LARGE = "Those files are too large together. Send them as photos instead of files.";
@@ -374,6 +377,34 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
   } else if (message.voice || message.audio || message.video || message.video_note) {
     await reply(message, CANNOT_LISTEN, deps);
   }
+}
+
+/**
+ * Log one of the owner's saved meals for a shortcut on their phone. The answer goes to their
+ * chat, as if they had typed the name there.
+ *
+ * @param text The saved meal's name.
+ * @param deps Database, Telegram client and config.
+ * @returns False if no saved meal has that name.
+ * @throws If the database or sending a message fails. The meal may be logged by then.
+ */
+export async function logFromShortcut(text: string, deps: Deps): Promise<boolean> {
+  const chatId = deps.config.allowedUserId;
+  // A number is not taken: it moves to another meal when one before it is deleted.
+  const name = normaliseMealName(text);
+  const saved = name === null ? null : await store.getSavedMeal(deps.db, chatId, name);
+  if (!saved) {
+    const said = name === null ? "no meal name" : `"${name}", which isn't a saved meal`;
+    await deps.telegram.sendMessage(chatId, `Your shortcut sent ${said}. /meals lists them.`);
+    return false;
+  }
+  const tap: MessageOrTap = {
+    chat: { id: chatId, type: "private" },
+    date: Math.floor((deps.now ?? Date.now)() / 1000),
+    text: saved.name,
+  };
+  await logSaved(saved, tap, deps);
+  return true;
 }
 
 /** Handle the edit of an earlier message: one about a meal corrects that meal. */
@@ -1655,7 +1686,7 @@ async function keepNothing(
 /** Log a saved meal again. Its stored values are used as they are, without the model. */
 async function logSaved(
   meal: store.SavedMealRow,
-  message: TelegramMessage,
+  message: MessageOrTap,
   deps: Deps,
 ): Promise<void> {
   const date = eatenOn(undefined, message, deps);
@@ -2055,7 +2086,7 @@ async function tryEstimate<T>(
 }
 
 /** The day a meal counts towards: the one the owner named, or the day the message was sent. */
-function eatenOn(daysAgo: number | undefined, message: TelegramMessage, deps: Deps): string {
+function eatenOn(daysAgo: number | undefined, message: MessageOrTap, deps: Deps): string {
   const { timeZone } = deps.config;
   const calendarDay = localDate(message.date, timeZone);
   // "1 jan: mcspicy" is read here and not by the model.
@@ -2065,7 +2096,7 @@ function eatenOn(daysAgo: number | undefined, message: TelegramMessage, deps: De
 }
 
 /** The day that a named one is counted as: until 04:00 the current date is still the day before. */
-function countedDay(date: string, message: TelegramMessage, deps: Deps): string {
+function countedDay(date: string, message: MessageOrTap, deps: Deps): string {
   const { timeZone } = deps.config;
   return date === localDate(message.date, timeZone) ? mealDate(message.date, timeZone) : date;
 }
@@ -2077,7 +2108,7 @@ function typedDay(text: string, message: TelegramMessage, deps: Deps): string | 
 }
 
 /** The day that a message starts with, as in "1 jan: mcspicy", or null. */
-function namedDay({ text, caption, date }: TelegramMessage, deps: Deps): string | null {
+function namedDay({ text, caption, date }: MessageOrTap, deps: Deps): string | null {
   return splitDay(text ?? caption ?? "", localDate(date, deps.config.timeZone))?.date ?? null;
 }
 
@@ -2188,7 +2219,7 @@ async function replyWithEstimate(
   estimate: MealEstimate,
   values: store.MealUpdate,
   date: string,
-  message: TelegramMessage,
+  message: MessageOrTap,
   deps: Deps,
   updated?: "correction" | "photo",
 ): Promise<void> {
@@ -2197,7 +2228,9 @@ async function replyWithEstimate(
   const today = mealDate(message.edit_date ?? message.date, deps.config.timeZone);
   // Linked before replying, so the meal stays correctable even if the reply fails to send.
   const said = message.text ?? message.caption ?? null;
-  await store.linkMessage(deps.db, chatId, message.message_id, mealId, said);
+  if (message.message_id !== undefined) {
+    await store.linkMessage(deps.db, chatId, message.message_id, mealId, said);
+  }
   const text = formatEstimateReply({
     meal: {
       ...estimate,
@@ -2274,7 +2307,7 @@ async function daySummary(date: string, message: TelegramMessage, deps: Deps): P
   );
 }
 
-function reply(message: TelegramMessage, text: string, deps: Deps) {
+function reply(message: MessageOrTap, text: string, deps: Deps) {
   return deps.telegram.sendMessage(message.chat.id, text, {
     replyToMessageId: message.message_id,
   });

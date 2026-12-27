@@ -2,7 +2,7 @@ import { parseCommand, parseMealNumber } from "./commands";
 import * as store from "./db";
 import { helpText } from "./format";
 import type { Deps } from "./handler";
-import { secretsMatch } from "./secret";
+import { createKey, hashKey, secretsMatch } from "./secret";
 import type { TelegramMessage } from "./telegram";
 
 // Wrong passwords one person may send within the window before the bot stops checking them.
@@ -153,6 +153,20 @@ export async function handleOwnerCommand(
           "",
           ...(remaining.length === 0 ? [NO_USERS] : ["The list is now:", ...memberLines(remaining)]),
         ].join("\n"),
+      );
+      return true;
+    }
+    case "key": {
+      const key = createKey();
+      await store.setLogKey(db, message.chat.id, await hashKey(key), message.date);
+      await telegram.sendMessage(
+        message.chat.id,
+        [
+          `Your key: <code>${key}</code>`,
+          "",
+          "A shortcut on your phone can log your saved meals with it, and nothing else. Any key from before has stopped working. If someone else gets this one, send /key again.",
+        ].join("\n"),
+        { html: true },
       );
       return true;
     }

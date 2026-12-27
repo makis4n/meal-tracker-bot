@@ -96,6 +96,22 @@ Case and spaces around the password do not matter. After five wrong tries a pers
 
 There is no limit on how much a friend can use. Set a monthly spend limit in the Claude Console if you want a ceiling.
 
+## Logging with one tap on an iPhone
+
+A shortcut can log a saved meal without opening Telegram. Only the owner can do this.
+
+1. Save the meal in the bot, for example with `/save protein`.
+2. Send `/key` to the bot and copy the key. It can only log your saved meals. Only its hash is stored, and sending `/key` again replaces it.
+3. In the Shortcuts app, make a new shortcut with the action Get Contents of URL:
+   - URL: `https://<your worker>/log`
+   - Method: POST
+   - Headers: `Authorization`, with the key as its value
+   - Request Body: JSON, with a Text field `meal` and the saved meal's name as its value
+4. Name the shortcut, run it once and allow it to connect.
+5. Add a Shortcuts widget to the Home Screen and choose the shortcut.
+
+The bot answers in Telegram as if you had typed the name. For another meal, duplicate the shortcut and change the name. Each tap logs the meal once more, and `/undo` removes the last one.
+
 ## Usage
 
 - Send a photo of a meal. A caption improves the estimate: weights, ingredients, brand, cooking method, or "I ate half" all override what the photo suggests. A nutrition label in the photo is read directly.
@@ -142,6 +158,7 @@ There is no limit on how much a friend can use. Set a monthly spend limit in the
 | `/targets` | Suggest daily calorie and protein targets for your goal: lose weight (20% below maintenance, 2 g protein per kg), get lean (15% below, 2.2 g), body recomposition (5% below, 2.2 g), maintain (1.6 g) or build muscle (10% above, 1.8 g). They are only used if you send the `/goal` it shows. If details are missing, `/targets` and `/memory body` ask for them, and your next plain message within ten minutes is taken as the answer and added to the body note. |
 | `/users` | Owner only: list the friends who can use the bot |
 | `/remove 2` | Owner only: remove number 2 in `/users`. The reply shows the new list |
+| `/key` | Owner only: get a new key for logging saved meals from a phone shortcut. The key before it stops working |
 | `/id` | Show your Telegram user id |
 | `/help` | List the commands |
 
