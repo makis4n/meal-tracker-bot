@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { addMember, saveMeal } from "../src/db";
 import { EstimateError, type MealEstimate } from "../src/estimate";
-import { logFromShortcut } from "../src/handler";
+import { handleUpdate, logFromShortcut } from "../src/handler";
 import { createBot, estimateOf, meals, NOON, notAMeal, OWNER, savedMeals } from "./helpers";
 
 type Bot = ReturnType<typeof createBot>;
@@ -161,6 +161,57 @@ describe("/edit", () => {
       calories: 300,
       versions_json: null,
     });
+  });
+});
+
+describe("/edit beside other things", () => {
+  it.each(["breakfast", "1"])("keeps a daily meal logged as %s counted as eaten for /suggest", async (text) => {
+    const bot = await withBreakfast();
+    await bot.send({ text: "/goal 2000 150" });
+    await bot.send({ text: "/daily breakfast" });
+    await bot.send({ text, date: NOON + 10 });
+    await edit(bot, "/edit breakfast no butter", dryToast, 20);
+    bot.estimator.willSuggest(new Error("not needed"));
+
+    await bot.send({ text: "/suggest x", date: NOON + 6 * HOUR });
+
+    expect(bot.estimator.suggestions[0]?.budget).toEqual({ calories: 1700, protein_g: 142 });
+  });
+
+  /** Run `other` while the model works on an /edit sent at NOON + 10. */
+  async function during(bot: Bot, other: () => Promise<unknown>) {
+    const revise = bot.estimator.revise.bind(bot.estimator);
+    bot.estimator.revise = async (previous, correction) => {
+      bot.estimator.revise = revise;
+      await other();
+      bot.estimator.willReturn(dryToast);
+      return revise(previous, correction);
+    };
+    await bot.send({ text: "/edit breakfast no butter", date: NOON + 10 });
+  }
+
+  it("does not overwrite a change made in the meantime", async () => {
+    const bot = await withBreakfast();
+
+    await during(bot, () => edit(bot, "/edit breakfast plain", plainToast, 13));
+
+    expect(bot.telegram.lastText).toContain("was changed in the meantime");
+    expect(await saved()).toMatchObject({ description: "Plain toast" });
+  });
+
+  it("is undone first when a correction overtook it", async () => {
+    const bot = await withBreakfast();
+    await bot.send({ text: "breakfast" });
+    const meal = lastId(bot);
+    await during(bot, async () => {
+      bot.estimator.willReturn(bigToast);
+      await bot.send({ text: "two", reply_to_message: bot.replyTo(meal), date: NOON + 13 });
+    });
+
+    await bot.send({ text: "/undo", date: NOON + 20 });
+
+    expect(await saved()).toMatchObject({ calories: 300 });
+    expect(await calories()).toEqual([600]);
   });
 });
 
@@ -323,6 +374,60 @@ describe("the offer to change the saved meal after a correction", () => {
     await correct(bot, mealMessage);
 
     expect(bot.telegram.lastText).not.toContain("Change your saved");
+  });
+
+  it("is not made when only the day changes of a recipe portion or a meal without carbs and fat", async () => {
+    const portion = (name: string) => ({ name, grams: 50, calories: 51, protein_g: 2.6, carbs_g: 1, fat_g: 1 });
+    const recipe = { ...toast, description: "Curry", items: [portion("a"), portion("b"), portion("c")] };
+    await save("curry", { ...recipe, items: [{ ...portion("a"), calories: 152, protein_g: 7.7, carbs_g: 3, fat_g: 3 }] });
+    await env.DB.prepare("UPDATE saved_meals SET items_json = ?").bind(JSON.stringify(recipe.items)).run();
+    await save("shake", estimateOf("Shake", 200, 30));
+    const bot = createBot();
+
+    await bot.send({ text: "curry" });
+    await correct(bot, lastId(bot), { ...recipe, days_ago: 1 } as MealEstimate);
+    expect(bot.telegram.lastText).not.toContain("Change your saved");
+
+    await bot.send({ text: "shake", date: NOON + 70 });
+    await correct(bot, lastId(bot), { ...estimateOf("Shake", 200, 30, 5, 2), days_ago: 1 } as MealEstimate);
+    expect(bot.telegram.lastText).not.toContain("Change your saved");
+  });
+
+  it("ends when an edited message corrects another meal", async () => {
+    const bot = await withBreakfast();
+    bot.estimator.willReturn(plainToast);
+    await bot.send({ text: "plain toast", date: NOON - 60 });
+    const first = 1;
+    await bot.send({ text: "breakfast" });
+    await correct(bot, lastId(bot));
+    bot.estimator.willReturn(bigToast);
+    await handleUpdate(
+      {
+        update_id: 500,
+        edited_message: {
+          message_id: first,
+          from: { id: OWNER },
+          chat: { id: OWNER, type: "private" },
+          date: NOON - 60,
+          edit_date: NOON + 90,
+          text: "two slices of toast",
+        },
+      },
+      bot.deps,
+    );
+    expect(bot.telegram.lastText).toContain("Two slices of toast");
+
+    await yesGoesToModel(bot, NOON + 120);
+  });
+
+  it("leaves a saved meal called y loggable", async () => {
+    const { bot } = await offered();
+    await save("y", plainToast);
+
+    await bot.send({ text: "y", date: NOON + 120 });
+
+    expect(await calories()).toEqual([200, 180]);
+    expect(await saved()).toMatchObject({ calories: 300 });
   });
 
   it("changes the saved meal on yes, without a model call or a new meal", async () => {

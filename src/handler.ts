@@ -1450,12 +1450,21 @@ async function logPhotos(
 }
 
 /**
- * The time to file an answer under: that of its message, or of a meal logged since. A tap on a
- * shortcut can log one while the model works on the message, and the answer comes after it.
+ * The time to file an answer under: that of its message, or of a meal logged, corrected or
+ * changed since. That can happen while the model works on the message, and the answer comes
+ * after it.
  */
 async function answeredAt(sentAt: number, chatId: number, deps: Deps): Promise<number> {
   const latest = await store.getLatestMeal(deps.db, chatId);
-  return Math.max(sentAt, latest?.logged_at ?? 0);
+  const corrected = await store.getLastCorrectedMeal(deps.db, chatId);
+  const edited = await store.getLastEditedSavedMeal(deps.db, chatId);
+  return Math.max(
+    sentAt,
+    latest?.logged_at ?? 0,
+    corrected?.corrected_at ?? 0,
+    // At the same second, /undo takes the change of the saved meal to be the later one.
+    (edited?.edited_at ?? -1) + 1,
+  );
 }
 
 type Undo =
@@ -1656,6 +1665,7 @@ async function suggestBudget(
  * called something slightly different.
  */
 function isSavedMeal(meal: store.MealRow, saved: store.SavedMealRow): boolean {
+  if (meal.saved_name === saved.name) return true;
   // Whole words only, so that "oats" is not found in "Goats cheese salad".
   const wordsOf = (text: string) => ` ${(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
   const said = [...store.descriptionsOf(meal), meal.user_text ?? ""].map(wordsOf);
@@ -1817,6 +1827,15 @@ async function editSaved(text: string, message: TelegramMessage, deps: Deps): Pr
     await reply(message, `I didn't understand that. Your saved "${meal.name}" is unchanged.`, deps);
     return;
   }
+  const current = await store.getSavedMeal(deps.db, chatId, meal.name);
+  if (current && !isSame(current, meal)) {
+    await reply(
+      message,
+      `Your saved "${meal.name}" was changed in the meantime, so this change was not made. Send it again.`,
+      deps,
+    );
+    return;
+  }
   await changeSaved(meal.name, mealValues(estimate), message, deps);
   await learn("food", estimate.remember, message, deps);
 }
@@ -1835,7 +1854,7 @@ async function changeSaved(
     await reply(message, `No saved meal called "${name}". Send /meals for the list.`, deps);
     return;
   }
-  if (!differs(saved, values) && saved.items_json === values.items_json) {
+  if (isSame(saved, values)) {
     await reply(message, `Your saved "${name}" is already like that. Nothing was changed.`, deps);
     return;
   }
@@ -1847,6 +1866,10 @@ async function changeSaved(
 function differs(one: store.SavedValues, other: store.SavedValues): boolean {
   const keys = ["description", "calories", "protein_g", "carbs_g", "fat_g"] as const;
   return keys.some((key) => one[key] !== other[key]);
+}
+
+function isSame(one: store.SavedValues, other: store.SavedValues): boolean {
+  return !differs(one, other) && one.items_json === other.items_json;
 }
 
 /** The saved meal that a meal was logged from, or null if it has none any more. */
@@ -1868,8 +1891,16 @@ async function savedToOffer(
   values: store.MealUpdate,
   deps: Deps,
 ): Promise<string | null> {
-  // A correction of only the day says nothing about the saved meal.
-  if (!differs(meal, values)) return null;
+  // A correction of only the day says nothing about the saved meal. It can still change the
+  // totals: a recipe's portion is rounded otherwise than the sum of its items, and carbs and
+  // fat are filled in where they were not known.
+  const before = mealValues(store.rowToEstimate(meal));
+  const known = {
+    ...before,
+    carbs_g: before.carbs_g ?? values.carbs_g,
+    fat_g: before.fat_g ?? values.fat_g,
+  };
+  if (!differs(known, values)) return null;
   const saved = await savedOrigin(meal, deps);
   return saved && differs(saved, values) ? saved.name : null;
 }
@@ -1897,6 +1928,9 @@ async function answerOffer(
   if (!target && message.date - meal.corrected_at > FOLLOW_UP_WINDOW_SECONDS) return false;
   const saved = await savedOrigin(meal, deps);
   if (!saved) return false;
+  // A saved meal may be called "y".
+  const name = normaliseMealName(message.text ?? "");
+  if (!target && name && (await store.getSavedMeal(deps.db, message.chat.id, name))) return false;
   if (answer) await changeSaved(saved.name, meal, message, deps);
   else await reply(message, `Your saved "${saved.name}" stays as it was.`, deps);
   return true;
@@ -2384,7 +2418,8 @@ async function applyCorrection(
   const at = await answeredAt(message.edit_date ?? message.date, message.chat.id, deps);
   await store.correctMeal(deps.db, current, values, at, date);
   const offer = await savedToOffer(current, values, deps);
-  if (offer !== null) await store.setOfferedMeal(deps.db, message.chat.id, meal.id);
+  // Also ends an earlier offer, which an edited message has not done yet.
+  await store.setOfferedMeal(deps.db, message.chat.id, offer === null ? null : meal.id);
   await replyWithEstimate(meal.id, estimate, values, date, message, deps, "correction", offer);
 }
 

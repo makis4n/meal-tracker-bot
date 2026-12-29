@@ -444,6 +444,8 @@ export function formatEditedReply(
     `Before: ${formatMacros(saved)}`,
     "",
     ...mealLines(meal),
+    "",
+    `To change more, send /edit ${saved.name} and the change.`,
   ].join("\n");
 }
 
