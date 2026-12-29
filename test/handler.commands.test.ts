@@ -571,7 +571,7 @@ describe("/save", () => {
 });
 
 describe("/meals", () => {
-  const HINT = "Send a number or name to log one. /forget 1 deletes number 1.";
+  const HINT = "Send a number or name to log one. /edit 1 shows or changes number 1, /forget 1 deletes it.";
 
   it("explains how to save one when there are none", async () => {
     const { send, telegram } = createBot();

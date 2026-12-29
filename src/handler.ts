@@ -9,6 +9,8 @@ import {
   parseMealNumber,
   parseOptionChoice,
   parseWeight,
+  parseYesNo,
+  splitSavedMeal,
   isOnlyGoal,
   parseGoalNumbers,
 } from "./commands";
@@ -30,6 +32,8 @@ import {
   formatDailyReply,
   formatDateLabel,
   formatDaySummary,
+  formatEditedReply,
+  formatEditUndone,
   formatEstimateReply,
   formatForgotReply,
   formatMacros,
@@ -38,6 +42,7 @@ import {
   formatPlan,
   formatRecipeChangeReply,
   formatRecipeReply,
+  formatSavedMeal,
   formatSavedMeals,
   formatSavedReply,
   formatSuggestions,
@@ -162,6 +167,11 @@ const SAVE_USAGE =
 const UNDO_USAGE =
   "Usage: /undo undoes the last correction, or removes the last meal. /undo 2 removes meal 2 in /today, /undo 1 jan 2 meal 2 in /day 1 jan.";
 const FORGET_USAGE = "Usage: /forget breakfast, or its number in /meals";
+const EDIT_USAGE =
+  "Usage: /edit breakfast no butter changes a saved meal, by its name or its number in /meals. /edit breakfast shows what is in it.";
+const EDIT_UNKNOWN =
+  "I don't know that saved meal. Start with its name or number, for example /edit breakfast no butter. /meals lists them.";
+const EDIT_FAILED = "Couldn't make that change. Your saved meal is as it was. Try again.";
 const RECIPE_USAGE =
   'Usage: /recipe japanese curry 840g chicken breast. You can add "4 portions" or "600 kcal each".';
 const RECIPE_FAILED = "Couldn't make that recipe. Try again, or word it differently.";
@@ -254,7 +264,8 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
 
   // The bot may have just asked for body details. Whatever comes next ends the waiting, and
   // if it is a plain message sent soon enough, it is taken as the answer.
-  const askedAt = (await store.getChatSettings(deps.db, chatId))?.awaiting_body_at ?? null;
+  const settings = await store.getChatSettings(deps.db, chatId);
+  const askedAt = settings?.awaiting_body_at ?? null;
   if (askedAt !== null) {
     await store.setAwaitingBody(deps.db, chatId, null);
     const waited = message.date - askedAt;
@@ -271,6 +282,11 @@ export async function handleUpdate(update: TelegramUpdate, deps: Deps): Promise<
       return;
     }
   }
+
+  // The same goes for its offer to change a saved meal.
+  const offeredId = settings?.offered_meal_id ?? null;
+  if (offeredId !== null) await store.setOfferedMeal(deps.db, chatId, null);
+  if (await answerOffer(offeredId, message, deps)) return;
 
   const albumFile = message.media_group_id === undefined ? null : imageFile(message);
   if (message.media_group_id !== undefined && albumFile !== null) {
@@ -903,7 +919,7 @@ async function handleCommand(
         await send(`${removedLine(meal)}\n\n${await daySummary(date, message, deps)}`);
         return;
       }
-      if (await undoLastCorrection(message, deps)) return;
+      if (await undoLastChange(message, deps)) return;
       const removed = await store.deleteLatestMeal(db, chatId);
       if (!removed) {
         await send("Nothing to undo.");
@@ -950,6 +966,9 @@ async function handleCommand(
     }
     case "meals":
       await send(formatSavedMeals(await store.listSavedMeals(db, chatId)));
+      return;
+    case "edit":
+      await editSaved(afterCommand(message.text ?? ""), message, deps);
       return;
     case "forget": {
       const arg = command.args.join(" ");
@@ -1439,8 +1458,26 @@ async function answeredAt(sentAt: number, chatId: number, deps: Deps): Promise<n
   return Math.max(sentAt, latest?.logged_at ?? 0);
 }
 
-/** What /undo would undo now: the last correction or the last meal, whichever came later. */
-async function nextUndo(
+type Undo =
+  | { kind: "correction" | "meal"; meal: store.MealRow }
+  | { kind: "edit"; saved: store.SavedMealRow };
+
+/**
+ * What /undo would undo now: the last correction, the last meal or the last change of a saved
+ * meal, whichever came last.
+ */
+async function nextUndo(chatId: number, deps: Deps): Promise<Undo | null> {
+  const undo = await nextMealUndo(chatId, deps);
+  const saved = await store.getLastEditedSavedMeal(deps.db, chatId);
+  if (!saved) return undo;
+  const mealAt = Math.max(
+    undo?.meal.logged_at ?? 0,
+    undo?.kind === "correction" ? (undo.meal.corrected_at ?? 0) : 0,
+  );
+  return (saved.edited_at ?? 0) >= mealAt ? { kind: "edit", saved } : undo;
+}
+
+async function nextMealUndo(
   chatId: number,
   deps: Deps,
 ): Promise<{ kind: "correction" | "meal"; meal: store.MealRow } | null> {
@@ -1453,20 +1490,37 @@ async function nextUndo(
   return correctionIsLater ? { kind: "correction", meal: corrected } : { kind: "meal", meal: latest };
 }
 
-/** Undo the last correction, if that is what /undo should undo. Returns whether it did. */
-async function undoLastCorrection(message: TelegramMessage, deps: Deps): Promise<boolean> {
+/** What /undo again would do, for the reply to one. */
+async function describeNextUndo(chatId: number, deps: Deps) {
+  const next = await nextUndo(chatId, deps);
+  if (!next) return null;
+  const description = next.kind === "edit" ? next.saved.name : next.meal.description;
+  return { kind: next.kind, description };
+}
+
+/**
+ * Undo the last correction or change of a saved meal, if that is what /undo should undo.
+ * Returns whether it did.
+ */
+async function undoLastChange(message: TelegramMessage, deps: Deps): Promise<boolean> {
   const { db, config } = deps;
   const chatId = message.chat.id;
   const undo = await nextUndo(chatId, deps);
+  if (undo?.kind === "edit") {
+    const saved = await store.undoSavedEdit(db, undo.saved);
+    if (!saved) return false;
+    const next = await describeNextUndo(chatId, deps);
+    await deps.telegram.sendMessage(chatId, formatEditUndone(saved.name, saved, next));
+    return true;
+  }
   const meal = undo?.kind === "correction" ? await store.undoCorrection(db, undo.meal) : null;
   if (!meal) return false;
-  const next = await nextUndo(chatId, deps);
   const text = formatCorrectionUndone({
     meal,
     dayLabel: dayLabel(meal.local_date, mealDate(message.date, config.timeZone)),
     totals: await store.totalsForDate(db, chatId, meal.local_date),
     targets: await store.getTargets(db, chatId),
-    next: next && { kind: next.kind, description: next.meal.description },
+    next: await describeNextUndo(chatId, deps),
   });
   const sent = await deps.telegram.sendMessage(chatId, text);
   await store.linkMessage(db, chatId, sent.message_id, meal.id);
@@ -1723,8 +1777,129 @@ async function logSaved(
     source: "text",
     // A tap has no text. It is not given the name as one, since a name may start with a day.
     user_text: message.text ?? meal.name,
+    saved_name: meal.name,
   });
   await replyWithEstimate(mealId, store.rowToEstimate(meal), values, date, message, deps);
+}
+
+/** The columns of a stored meal in the shape that replies show. */
+function shownMeal(row: store.SavedValues) {
+  const { calories, protein_g, carbs_g, fat_g } = row;
+  return { ...store.rowToEstimate(row), calories, protein_g, carbs_g, fat_g };
+}
+
+/** /edit: change a saved meal, or show it when `text` names no change. Nothing is logged. */
+async function editSaved(text: string, message: TelegramMessage, deps: Deps): Promise<void> {
+  const chatId = message.chat.id;
+  if (!text) {
+    await reply(message, EDIT_USAGE, deps);
+    return;
+  }
+  const named = splitSavedMeal(text, await store.listSavedMeals(deps.db, chatId));
+  if (!named) {
+    await reply(message, EDIT_UNKNOWN, deps);
+    return;
+  }
+  const { meal, change } = named;
+  if (!change) {
+    await reply(message, formatSavedMeal(meal, shownMeal(meal)), deps);
+    return;
+  }
+  const estimate = await tryEstimate(
+    message,
+    deps,
+    () => deps.estimator.revise(store.rowToEstimate(meal), change),
+    undefined,
+    EDIT_FAILED,
+  );
+  if (!estimate) return;
+  if (!estimate.is_meal || estimate.items.length === 0) {
+    await reply(message, `I didn't understand that. Your saved "${meal.name}" is unchanged.`, deps);
+    return;
+  }
+  await changeSaved(meal.name, mealValues(estimate), message, deps);
+  await learn("food", estimate.remember, message, deps);
+}
+
+/** Give a saved meal new values and say so. */
+async function changeSaved(
+  name: string,
+  values: store.SavedValues,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<void> {
+  const chatId = message.chat.id;
+  // Read again, since an estimate takes a while: what is kept for /undo must be what is there.
+  const saved = await store.getSavedMeal(deps.db, chatId, name);
+  if (!saved) {
+    await reply(message, `No saved meal called "${name}". Send /meals for the list.`, deps);
+    return;
+  }
+  if (!differs(saved, values) && saved.items_json === values.items_json) {
+    await reply(message, `Your saved "${name}" is already like that. Nothing was changed.`, deps);
+    return;
+  }
+  await store.editSavedMeal(deps.db, saved, values, await answeredAt(message.date, chatId, deps));
+  await reply(message, formatEditedReply(saved, shownMeal(values)), deps);
+}
+
+/** Whether two meals differ in name or figures. */
+function differs(one: store.SavedValues, other: store.SavedValues): boolean {
+  const keys = ["description", "calories", "protein_g", "carbs_g", "fat_g"] as const;
+  return keys.some((key) => one[key] !== other[key]);
+}
+
+/** The saved meal that a meal was logged from, or null if it has none any more. */
+async function savedOrigin(meal: store.MealRow, deps: Deps): Promise<store.SavedMealRow | null> {
+  if (meal.saved_name === null) return null;
+  const saved = await store.getSavedMeal(deps.db, meal.chat_id, meal.saved_name);
+  // One saved under that name since then may be another meal altogether.
+  return saved && saved.created_at <= meal.logged_at ? saved : null;
+}
+
+/**
+ * The name of the saved meal to offer a correction for, or null.
+ *
+ * @param meal The meal as it was before the correction.
+ * @param values What the correction made it.
+ */
+async function savedToOffer(
+  meal: store.MealRow,
+  values: store.MealUpdate,
+  deps: Deps,
+): Promise<string | null> {
+  // A correction of only the day says nothing about the saved meal.
+  if (!differs(meal, values)) return null;
+  const saved = await savedOrigin(meal, deps);
+  return saved && differs(saved, values) ? saved.name : null;
+}
+
+/**
+ * Handle "yes" or "no" to the offer to change a saved meal like the meal logged from it.
+ *
+ * @param offeredId The meal the offer was just made for, or null. A reply to a corrected meal
+ *   answers its offer at any time.
+ * @returns False if the message is not an answer to an offer.
+ */
+async function answerOffer(
+  offeredId: number | null,
+  message: TelegramMessage,
+  deps: Deps,
+): Promise<boolean> {
+  const answer = message.text ? parseYesNo(message.text) : null;
+  if (answer === null) return false;
+  const target = message.reply_to_message;
+  const mealId = target
+    ? await store.findMealByMessage(deps.db, message.chat.id, target.message_id)
+    : offeredId;
+  const meal = mealId === null ? null : await store.getMeal(deps.db, mealId);
+  if (!meal || meal.corrected_at === null) return false;
+  if (!target && message.date - meal.corrected_at > FOLLOW_UP_WINDOW_SECONDS) return false;
+  const saved = await savedOrigin(meal, deps);
+  if (!saved) return false;
+  if (answer) await changeSaved(saved.name, meal, message, deps);
+  else await reply(message, `Your saved "${saved.name}" stays as it was.`, deps);
+  return true;
 }
 
 /**
@@ -2208,7 +2383,9 @@ async function applyCorrection(
   const date = correctedDay(current, estimate.days_ago, message, deps);
   const at = await answeredAt(message.edit_date ?? message.date, message.chat.id, deps);
   await store.correctMeal(deps.db, current, values, at, date);
-  await replyWithEstimate(meal.id, estimate, values, date, message, deps, "correction");
+  const offer = await savedToOffer(current, values, deps);
+  if (offer !== null) await store.setOfferedMeal(deps.db, message.chat.id, meal.id);
+  await replyWithEstimate(meal.id, estimate, values, date, message, deps, "correction", offer);
 }
 
 /** The day a meal counts towards after a correction that may name one. */
@@ -2236,6 +2413,7 @@ async function replyWithEstimate(
   message: MessageOrTap,
   deps: Deps,
   updated?: "correction" | "photo",
+  offerSaved: string | null = null,
 ): Promise<void> {
   const chatId = message.chat.id;
   // For an edit, the day it is now and not the day it was sent.
@@ -2258,6 +2436,7 @@ async function replyWithEstimate(
     targets: await store.getTargets(deps.db, chatId),
     updated,
     otherDay: date === today || updated ? null : dayLabel(date, today),
+    offerSaved,
   });
   const sent = await reply(message, text, deps);
   await store.linkMessage(deps.db, chatId, sent.message_id, mealId);

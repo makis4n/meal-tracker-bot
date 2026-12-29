@@ -21,9 +21,13 @@ export interface MealRow extends CarbsAndFat {
   versions_json: string | null;
   /** Unix seconds of the last correction, or null. */
   corrected_at: number | null;
+  /** Name of the saved meal it was logged from, or null. */
+  saved_name: string | null;
 }
 
-export type NewMeal = Omit<MealRow, "id" | "versions_json" | "corrected_at">;
+export type NewMeal = Omit<MealRow, "id" | "versions_json" | "corrected_at" | "saved_name"> & {
+  saved_name?: string;
+};
 
 /** Someone besides the owner who may use the bot. */
 export interface MemberRow {
@@ -66,7 +70,14 @@ export type SavedMealRow = SavedValues & {
   created_at: number;
   /** 1 if the owner has this every day, otherwise 0. */
   daily: number;
+  /** What it was before each edit, as `SavedVersion`s, oldest first, or null. */
+  versions_json: string | null;
+  /** Unix seconds of the last edit, or null. */
+  edited_at: number | null;
 };
+
+/** A saved meal before an edit, and when it had itself been edited before that. */
+type SavedVersion = SavedValues & { edited_at: number | null };
 
 export interface RecipeRow extends CarbsAndFat {
   id: number;
@@ -164,6 +175,8 @@ export interface ChatSettings {
   last_aside_at: number | null;
   /** Unix seconds of when the bot asked for body details, or null if it is not waiting. */
   awaiting_body_at: number | null;
+  /** The corrected meal whose saved meal the bot has just offered to change, or null. */
+  offered_meal_id: number | null;
 }
 
 /**
@@ -225,8 +238,9 @@ export async function insertMeal(db: D1Database, meal: NewMeal): Promise<number>
   const result = await db
     .prepare(
       `INSERT INTO meals (chat_id, local_date, logged_at, source, description, calories,
-         protein_g, carbs_g, fat_g, confidence, note, items_json, user_text, source_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         protein_g, carbs_g, fat_g, confidence, note, items_json, user_text, source_url,
+         saved_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       meal.chat_id,
@@ -243,6 +257,7 @@ export async function insertMeal(db: D1Database, meal: NewMeal): Promise<number>
       meal.items_json,
       meal.user_text,
       meal.source_url,
+      meal.saved_name ?? null,
     )
     .run();
   await clearAside(db, meal.chat_id);
@@ -702,6 +717,7 @@ export async function saveMeal(
 ): Promise<{ replaced: boolean; number: number }> {
   const existing = await getSavedMeal(db, chatId, name);
   // `daily` is left out of the update, so a meal saved again under the same name stays daily.
+  // Its edits are forgotten: undoing one would bring back what it was before this.
   await db
     .prepare(
       `INSERT INTO saved_meals (chat_id, name, description, calories, protein_g, carbs_g,
@@ -711,7 +727,8 @@ export async function saveMeal(
        ON CONFLICT (chat_id, name) DO UPDATE SET description = excluded.description,
          calories = excluded.calories, protein_g = excluded.protein_g,
          carbs_g = excluded.carbs_g, fat_g = excluded.fat_g, confidence = excluded.confidence, note = excluded.note,
-         items_json = excluded.items_json, created_at = excluded.created_at`,
+         items_json = excluded.items_json, created_at = excluded.created_at,
+         versions_json = NULL, edited_at = NULL`,
     )
     .bind(
       chatId,
@@ -730,6 +747,98 @@ export async function saveMeal(
     .run();
   const saved = await getSavedMeal(db, chatId, name);
   return { replaced: existing !== null, number: saved!.number };
+}
+
+const readSavedVersions = (meal: SavedMealRow) =>
+  JSON.parse(meal.versions_json ?? "[]") as SavedVersion[];
+
+function savedValuesStatement(
+  db: D1Database,
+  meal: SavedMealRow,
+  values: SavedValues,
+  versions: SavedVersion[],
+  editedAt: number | null,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE saved_meals SET description = ?, calories = ?, protein_g = ?, carbs_g = ?, fat_g = ?,
+         confidence = ?, note = ?, items_json = ?, versions_json = ?, edited_at = ?
+       WHERE chat_id = ? AND name = ?`,
+    )
+    .bind(
+      values.description,
+      values.calories,
+      values.protein_g,
+      values.carbs_g,
+      values.fat_g,
+      values.confidence,
+      values.note,
+      values.items_json,
+      versions.length > 0 ? JSON.stringify(versions) : null,
+      editedAt,
+      meal.chat_id,
+      meal.name,
+    );
+}
+
+/**
+ * Change what a saved meal is, keeping its name, number and daily mark, and what it was so
+ * that `undoSavedEdit` can bring it back.
+ *
+ * @param db Database.
+ * @param meal The saved meal as it is now.
+ * @param values New values.
+ * @param at Unix seconds.
+ */
+export async function editSavedMeal(
+  db: D1Database,
+  meal: SavedMealRow,
+  values: SavedValues,
+  at: number,
+): Promise<void> {
+  const { description, calories, protein_g, carbs_g, fat_g, confidence, note, items_json } = meal;
+  const { edited_at } = meal;
+  const now = { description, calories, protein_g, carbs_g, fat_g, confidence, note, items_json, edited_at };
+  const versions = [...readSavedVersions(meal), now].slice(-MAX_VERSIONS);
+  await savedValuesStatement(db, meal, values, versions, at).run();
+}
+
+/**
+ * Bring a saved meal back to what it was before its last edit.
+ *
+ * @param db Database.
+ * @param meal The saved meal as it is now.
+ * @returns The saved meal as it was, or null if it has no edit to undo.
+ */
+export async function undoSavedEdit(
+  db: D1Database,
+  meal: SavedMealRow,
+): Promise<SavedMealRow | null> {
+  const versions = readSavedVersions(meal);
+  const previous = versions.pop();
+  if (!previous) return null;
+  await savedValuesStatement(db, meal, previous, versions, previous.edited_at).run();
+  return getSavedMeal(db, meal.chat_id, meal.name);
+}
+
+/**
+ * Load the saved meal of a chat that was edited last, among those with an edit to undo.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @returns The saved meal, or null if there is none.
+ */
+export async function getLastEditedSavedMeal(
+  db: D1Database,
+  chatId: number,
+): Promise<SavedMealRow | null> {
+  return db
+    .prepare(
+      `SELECT * FROM saved_meals WHERE chat_id = ? AND versions_json IS NOT NULL
+       ORDER BY edited_at DESC LIMIT 1`,
+    )
+    .bind(chatId)
+    .first<SavedMealRow>();
 }
 
 /**
@@ -851,6 +960,27 @@ export async function deleteSavedMeal(
 }
 
 /**
+ * Remember which corrected meal the bot has just offered to change the saved meal of.
+ *
+ * @param db Database.
+ * @param chatId Chat id.
+ * @param mealId The corrected meal, or null once the offer is over.
+ */
+export async function setOfferedMeal(
+  db: D1Database,
+  chatId: number,
+  mealId: number | null,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO chat_settings (chat_id, offered_meal_id) VALUES (?, ?)
+       ON CONFLICT (chat_id) DO UPDATE SET offered_meal_id = excluded.offered_meal_id`,
+    )
+    .bind(chatId, mealId)
+    .run();
+}
+
+/**
  * Load a chat's daily targets.
  *
  * @param db Database.
@@ -899,7 +1029,7 @@ export async function getChatSettings(db: D1Database, chatId: number): Promise<C
   return db
     .prepare(
       `SELECT summary_minutes, summary_enabled, last_summary_date, main_meals, last_aside_at,
-         awaiting_body_at
+         awaiting_body_at, offered_meal_id
        FROM chat_settings WHERE chat_id = ?`,
     )
     .bind(chatId)

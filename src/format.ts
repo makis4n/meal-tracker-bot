@@ -143,6 +143,7 @@ const UPDATED_LINES = {
  * @param input.targets Daily targets, or null.
  * @param input.updated What changed an existing meal, if no new one was logged.
  * @param input.otherDay The date label of the day it was logged for, if that is not today.
+ * @param input.offerSaved Name of the saved meal to offer the same change for, if any.
  * @returns The message text.
  */
 export function formatEstimateReply(input: {
@@ -153,6 +154,7 @@ export function formatEstimateReply(input: {
   /** Set when an existing meal was changed, so the owner can see nothing was added. */
   updated?: "correction" | "photo";
   otherDay?: string | null;
+  offerSaved?: string | null;
 }): string {
   return [
     ...(input.otherDay ? [`Logged for ${input.otherDay}.`] : []),
@@ -161,8 +163,20 @@ export function formatEstimateReply(input: {
     "",
     formatTotalsLine(input.dayLabel, input.totals, input.targets),
     "Reply to correct it.",
+    ...(input.offerSaved ? [`Change your saved "${input.offerSaved}" to this too? Send "yes".`] : []),
   ].join("\n");
 }
+
+/** What another /undo would do. */
+type NextUndo = { kind: "correction" | "meal" | "edit"; description: string } | null;
+
+const NEXT_UNDO = {
+  correction: (name: string) => `/undo again undoes the correction to ${name}.`,
+  meal: (name: string) => `/undo again removes ${name}.`,
+  edit: (name: string) => `/undo again undoes the change to your saved "${name}".`,
+};
+
+const nextUndoLines = (next: NextUndo) => (next ? [NEXT_UNDO[next.kind](next.description)] : []);
 
 /**
  * Reply for /undo when it undid a correction.
@@ -179,15 +193,29 @@ export function formatCorrectionUndone(input: {
   dayLabel: string;
   totals: SummedMacros;
   targets: Targets | null;
-  next: { kind: "correction" | "meal"; description: string } | null;
+  next: NextUndo;
 }): string {
-  const { meal, next } = input;
+  const { meal } = input;
   return [
     `Correction undone. Back to: ${meal.description} (${formatMacros(meal)}).`,
     "",
     formatTotalsLine(input.dayLabel, input.totals, input.targets),
-    ...(next?.kind === "correction" ? [`/undo again undoes the correction to ${next.description}.`] : []),
-    ...(next?.kind === "meal" ? [`/undo again removes ${next.description}.`] : []),
+    ...nextUndoLines(input.next),
+  ].join("\n");
+}
+
+/**
+ * Reply for /undo when it undid the change of a saved meal.
+ *
+ * @param name The saved meal's name.
+ * @param meal The saved meal as it is again.
+ * @param next What another /undo would do, or null if nothing.
+ * @returns The message text.
+ */
+export function formatEditUndone(name: string, meal: NamedMeal, next: NextUndo): string {
+  return [
+    `Change undone. Your saved "${name}" is back to: ${meal.description} (${formatMacros(meal)}).`,
+    ...nextUndoLines(next),
   ].join("\n");
 }
 
@@ -400,6 +428,44 @@ export function formatSavedReply(
   return `${replaced ? "Replaced" : "Saved"} "${name}" as number ${number}: ${meal.description}, ${formatMacros(meal)}. Send ${number} or "${name}" to log it again.`;
 }
 
+/**
+ * Confirmation that a saved meal was changed.
+ *
+ * @param saved The saved meal's name and number, with its figures before the change.
+ * @param meal The saved meal as it is now.
+ * @returns The message text.
+ */
+export function formatEditedReply(
+  saved: FullMacros & { name: string; number: number },
+  meal: EstimatedMeal,
+): string {
+  return [
+    `Changed your saved "${saved.name}" (number ${saved.number}). Nothing was logged. /undo brings the old one back.`,
+    `Before: ${formatMacros(saved)}`,
+    "",
+    ...mealLines(meal),
+  ].join("\n");
+}
+
+/**
+ * What a saved meal consists of, for /edit without a change.
+ *
+ * @param saved The saved meal's name and number.
+ * @param meal The saved meal.
+ * @returns The message text.
+ */
+export function formatSavedMeal(
+  saved: { name: string; number: number },
+  meal: EstimatedMeal,
+): string {
+  return [
+    `Your saved "${saved.name}" (number ${saved.number}):`,
+    ...mealLines(meal),
+    "",
+    `Say what to change after the name, for example: /edit ${saved.name} no butter`,
+  ].join("\n");
+}
+
 type NumberedMeal = FullMacros & { name: string; number: number; daily: number };
 
 const savedMealLine = (meal: NumberedMeal) =>
@@ -418,7 +484,7 @@ export function formatSavedMeals(meals: NumberedMeal[]): string {
   return [
     ...meals.map(savedMealLine),
     "",
-    "Send a number or name to log one. /forget 1 deletes number 1.",
+    "Send a number or name to log one. /edit 1 shows or changes number 1, /forget 1 deletes it.",
   ].join("\n");
 }
 
@@ -679,6 +745,7 @@ export function helpText(isNew = false): string {
     "<b>Saved meals</b>",
     "/save breakfast - save the last meal",
     "/meals - list them; send a number to log one",
+    "/edit breakfast no butter - change one",
     "/forget breakfast - delete one",
     "",
     "<b>Recipes</b>",

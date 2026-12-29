@@ -552,7 +552,7 @@ describe("aimError", () => {
 
 describe("helpText", () => {
   it.each(
-    "undo check suggest today week export weight save meals forget recipe goal targets plan daily summary memory".split(
+    "undo check suggest today week export weight save meals edit forget recipe goal targets plan daily summary memory".split(
       " ",
     ),
   )("starts a line with /%s", (command) => {
@@ -566,7 +566,7 @@ describe("helpText", () => {
   it("stays short enough to read at a glance", () => {
     const lines = helpText().split("\n").filter(Boolean);
 
-    expect(lines.length).toBeLessThanOrEqual(30);
+    expect(lines.length).toBeLessThanOrEqual(31);
     expect(lines.filter((line) => line.length > 50)).toEqual([]);
   });
 });

@@ -40,6 +40,31 @@ export function parseMealNumber(text: string): number | null {
   return Number(digits) || null;
 }
 
+/**
+ * Split what follows /edit into the saved meal it names and what to change in it.
+ *
+ * @param text Text as typed, such as "greek bowl no feta" or "2: no feta".
+ * @param saved The chat's saved meals.
+ * @returns The saved meal and the change, which is empty if there is none, or null if the text
+ *   does not start with the name or number of a saved meal.
+ */
+export function splitSavedMeal<Meal extends { name: string; number: number }>(
+  text: string,
+  saved: Meal[],
+): { meal: Meal; change: string } | null {
+  const words = text.trim().split(/\s+/);
+  // The longest name first, so that "oats with banana" is not taken for "oats".
+  for (let count = words.length; count > 0; count--) {
+    const start = words.slice(0, count).join(" ").toLowerCase();
+    const bare = start.replace(/[:,]$/, "");
+    const meal =
+      saved.find(({ name }) => name === start || name === bare) ??
+      (count === 1 ? saved.find(({ number }) => number === parseMealNumber(bare)) : undefined);
+    if (meal) return { meal, change: words.slice(count).join(" ").replace(/^[:,]\s*/, "") };
+  }
+  return null;
+}
+
 const MIN_WEIGHT_KG = 20;
 const MAX_WEIGHT_KG = 400;
 
@@ -130,6 +155,21 @@ const LOG_REQUESTS = ["log", "log it", "log this", "log that", "add it", "ate it
  */
 export function isLogRequest(text: string): boolean {
   return LOG_REQUESTS.includes(normalisePhrase(text));
+}
+
+const YES = ["yes", "y", "yes please", "yeah", "yep", "sure", "ja", "ja tack"];
+const NO = ["no", "n", "no thanks", "nope", "nej", "nej tack"];
+
+/**
+ * Parse the answer to a yes or no question.
+ *
+ * @param text Text as typed.
+ * @returns True for yes, false for no, or null if the text is neither.
+ */
+export function parseYesNo(text: string): boolean | null {
+  const phrase = normalisePhrase(text);
+  if (YES.includes(phrase)) return true;
+  return NO.includes(phrase) ? false : null;
 }
 
 /**
